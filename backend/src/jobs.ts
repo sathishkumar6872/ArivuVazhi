@@ -318,15 +318,17 @@ export async function reviewBacklog(limit = 200) {
 }
 
 /**
- * Questions the admin "Auto review" button may check: waiting, never reviewed, and with no
- * problem note — except a PYQ's "No official answer yet", which the AI answer check covers.
- * Duplicates, unreadable scans, figure questions and earlier AI failures stay for a person.
+ * Questions the admin "Auto review" button may check: waiting, never reviewed, with an answer
+ * key and no problem note. The AI check verifies a given answer; it cannot supply one, so PYQs
+ * with "No official answer yet", duplicates, unreadable scans, figure questions and earlier
+ * AI failures stay for a person.
  */
 export const autoReviewFilter = {
   status: "under_review",
   flagged: { $ne: true },
   reviewedBy: { $in: ["", null] },
-  $or: [{ flagReason: { $in: ["", null] } }, { flagReason: "No official answer yet" }],
+  flagReason: { $in: ["", null] },
+  correctKey: { $nin: ["", "?", null] },
 };
 
 type AutoReviewState = {

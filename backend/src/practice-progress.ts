@@ -1,5 +1,6 @@
 import { PRACTICE_LEVELS, topicLevelProgress, type PracticeLevel, type TopicLevelProgress } from "./governance.js";
-import { PracticeSession, Question } from "./models.js";
+import { dayKey } from "./http.js";
+import { MockAttempt, PracticeSession, Question } from "./models.js";
 
 export type AnsweredRow = { questionId: string; correct: boolean; topicId: string; subjectId: string; difficulty: string; examId: string };
 
@@ -51,6 +52,36 @@ export function levelsByTopic(rows: AnsweredRow[]) {
 }
 
 export const NO_PROGRESS: TopicLevelProgress = topicLevelProgress({});
+
+/**
+ * Study streak: consecutive India-time days with at least one practice answer or submitted mock,
+ * ending today — or yesterday, so the streak is not lost before today's study.
+ */
+export async function studyStreak(studentId: string) {
+  const since = new Date(Date.now() - 400 * 24 * 60 * 60 * 1000);
+  const toDay = (field: string) => ({ $dateToString: { format: "%Y-%m-%d", date: field, timezone: "Asia/Kolkata" } });
+  const [practiceDays, mockDays] = await Promise.all([
+    PracticeSession.aggregate<{ _id: string }>([
+      { $match: { studentId, updatedAt: { $gte: since } } },
+      { $unwind: "$answers" },
+      { $match: { "answers.answeredAt": { $gte: since } } },
+      { $group: { _id: toDay("$answers.answeredAt") } },
+    ]),
+    MockAttempt.aggregate<{ _id: string }>([
+      { $match: { studentId, status: "submitted", submittedAt: { $gte: since } } },
+      { $group: { _id: toDay("$submittedAt") } },
+    ]),
+  ]);
+  const days = new Set([...practiceDays, ...mockDays].map((row) => row._id));
+  const day = (offset: number) => dayKey(new Date(Date.now() - offset * 24 * 60 * 60 * 1000));
+  let offset = days.has(day(0)) ? 0 : 1;
+  let streak = 0;
+  while (days.has(day(offset))) {
+    streak += 1;
+    offset += 1;
+  }
+  return streak;
+}
 
 export async function topicProgress(studentId: string, examId: string) {
   return levelsByTopic(await practiceAnswers(studentId, examId));

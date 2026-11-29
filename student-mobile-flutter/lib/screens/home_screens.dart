@@ -321,9 +321,9 @@ class _HomeScreenState extends State<HomeScreen> with SafeState {
                           gap(4),
                           Flexible(
                             child: tx(
-                              '$streak day study streak',
+                              numOf(streak) > 0 ? '$streak day study streak' : 'Start a streak today',
                               color: Colors.white,
-                              size: 18,
+                              size: numOf(streak) > 0 ? 18 : 16,
                               weight: w800,
                             ),
                           ),

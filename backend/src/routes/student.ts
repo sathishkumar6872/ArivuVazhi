@@ -3,7 +3,7 @@ import { z } from "zod";
 import { audit, publicUser, requireAuth } from "../auth.js";
 import { dayKey, HttpError, nid, sendList, pageQuery, wrap } from "../http.js";
 import { visibleToStudent } from "../question-ai.js";
-import { levelsByTopic, NO_PROGRESS, practiceAnswers, topicProgress } from "../practice-progress.js";
+import { levelsByTopic, NO_PROGRESS, practiceAnswers, studyStreak, topicProgress } from "../practice-progress.js";
 import { prepareStudentMocks } from "../daily-mock.js";
 import {
   AppFeedback,
@@ -350,7 +350,7 @@ studentRouter.get(
       data: {
         accuracy,
         attempted: total,
-        streak: req.user!.streak,
+        streak: await studyStreak(owner(req)),
         syllabusCompletion: syllabus,
         studiedTopics: studiedTopics.length,
         masteredTopics: examTopics.filter((topic) => levels.get(topic.id)?.mastered).length,
@@ -593,7 +593,7 @@ studentRouter.get(
       data: {
         greetingName: user.firstName,
         exam: exam ? { id: exam.id, name: exam.name, authority: exam.authority } : null,
-        streak: user.streak,
+        streak: await studyStreak(user.id),
         accuracy: total ? Math.round((correct / total) * 100) : 0,
         tasks,
         unreadNotifications: unread,

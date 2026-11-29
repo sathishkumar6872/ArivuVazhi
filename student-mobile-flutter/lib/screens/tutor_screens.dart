@@ -361,6 +361,7 @@ class _ChatScreenState extends State<ChatScreen> with SafeState, WidgetsBindingO
               if (sending) const _TypingBubble(),
               if (messages.isEmpty)
                 const Empty(
+                  icon: Icons.auto_awesome,
                   title: 'Ask one doubt',
                   body: 'Try “Explain Article 14 in Tanglish” or “Give me one practice question on Fundamental Rights”.',
                 ),

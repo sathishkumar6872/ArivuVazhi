@@ -1794,9 +1794,10 @@ class Loading extends StatelessWidget {
 }
 
 class Empty extends StatelessWidget {
-  const Empty({super.key, required this.title, required this.body});
+  const Empty({super.key, required this.title, required this.body, this.icon = Icons.eco_outlined});
   final String title;
   final String body;
+  final IconData icon;
 
   @override
   Widget build(BuildContext context) {
@@ -1812,7 +1813,7 @@ class Empty extends StatelessWidget {
               color: palette.greenSoft,
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.eco_outlined, size: 32, color: palette.green),
+            child: Icon(icon, size: 32, color: palette.green),
           ),
           gap(14),
           tx(
