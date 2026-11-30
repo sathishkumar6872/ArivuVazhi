@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { HttpError } from "./http.js";
 import { AuditLog, User } from "./models.js";
 import { nid } from "./http.js";
+import { assertInstallationAllowed, installationFromHeader, isMobileClient, releasePolicy } from "./release.js";
 
 export interface AuthUser {
   id: string;
@@ -34,8 +35,11 @@ declare global {
   }
 }
 
-export function signAccess(user: { id: string; role: string }) {
-  return jwt.sign({ sub: user.id, role: user.role }, config.jwtAccessSecret, { expiresIn: "15m" });
+/** `inst`: the activated mobile installation of this session (absent for web / admin). */
+export function signAccess(user: { id: string; role: string }, installationId = "") {
+  return jwt.sign({ sub: user.id, role: user.role, ...(installationId ? { inst: installationId } : {}) }, config.jwtAccessSecret, {
+    expiresIn: "15m",
+  });
 }
 
 export function signRefresh(userId: string) {
@@ -49,9 +53,25 @@ export async function requireAuth(req: Request, _res: Response, next: NextFuncti
   try {
     const header = req.headers.authorization;
     if (!header?.startsWith("Bearer ")) throw new HttpError(401, "Authentication required", "UNAUTHORIZED");
-    const payload = jwt.verify(header.slice(7), config.jwtAccessSecret) as { sub: string; role: string };
+    const payload = jwt.verify(header.slice(7), config.jwtAccessSecret) as { sub: string; role: string; inst?: string };
     const user = await User.findOne({ id: payload.sub }).lean();
     if (!user || user.status === "suspended") throw new HttpError(401, "Account is not available", "UNAUTHORIZED");
+    // Mobile sessions: the installation and its release must still be allowed.
+    if (payload.inst) {
+      await assertInstallationAllowed(payload.inst);
+    } else if (req.headers["x-app-installation"]) {
+      // Session from before this app was activated: the activated install header vouches for it
+      // (the next refresh binds the session to the installation).
+      await installationFromHeader(req);
+    } else if (isMobileClient(req)) {
+      const policy = await releasePolicy();
+      if (policy.enforceActivation) {
+        throw new HttpError(426, "Please update the app to continue", "APP_UPDATE_REQUIRED", {
+          minBuild: policy.minAndroidBuild,
+          updateUrl: policy.updateUrl,
+        });
+      }
+    }
     req.user = user as unknown as AuthUser;
     next();
   } catch (error) {

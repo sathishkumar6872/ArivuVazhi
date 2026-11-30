@@ -4,11 +4,14 @@ import type { NextFunction, Request, Response } from "express";
 export class HttpError extends Error {
   status: number;
   code: string;
+  /** Extra fields for the client (e.g. minimum version and update URL). */
+  details?: Record<string, unknown>;
 
-  constructor(status: number, message: string, code = "ERROR") {
+  constructor(status: number, message: string, code = "ERROR", details?: Record<string, unknown>) {
     super(message);
     this.status = status;
     this.code = code;
+    this.details = details;
   }
 }
 

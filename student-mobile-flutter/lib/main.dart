@@ -108,30 +108,56 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
   bool ready = false;
   Student? user;
 
+  /// Set when this build could not be activated (message shown with a Retry button).
+  String activationError = '';
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    updateRequired.addListener(_onUpdateRequired);
     _restore();
+  }
+
+  void _onUpdateRequired() {
+    if (mounted) setState(() {});
   }
 
   Future<void> _restore() async {
     try {
+      // 1. Prove this build to the backend (skipped in dev builds without a release token).
+      final activation = await activateApp();
+      if (activation.state == ActivationState.updateRequired) return;
+      if (activation.state == ActivationState.failed) {
+        if (mounted) setState(() => activationError = activation.message);
+        return;
+      }
+      // 2. The student's own session, as before.
       if (await hasSession()) {
         try {
           _setUser(Student.fromJson(await api('/me')));
           syncOfflineQueue().catchError((_) => null);
-        } catch (_) {
-          await storageClearSession();
-        }
+        } on ApiError catch (error) {
+          // Sign out only when the server refused the session, not when the network failed.
+          if (!error.offline && (error.status == 401 || error.status == 403)) await storageClearSession();
+        } catch (_) {}
       }
     } finally {
       if (mounted) setState(() => ready = true);
     }
   }
 
+  void _retryActivation() {
+    setState(() {
+      activationError = '';
+      ready = false;
+    });
+    _restore();
+  }
+
   @override
   void dispose() {
+    updateRequired.removeListener(_onUpdateRequired);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -156,7 +182,12 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
   Widget build(BuildContext context) {
     final current = user;
     late final Widget page;
-    if (!ready) {
+    final update = updateRequired.value;
+    if (update != null) {
+      page = UpdateRequiredScreen(info: update);
+    } else if (activationError.isNotEmpty) {
+      page = ActivationFailedScreen(message: activationError, onRetry: _retryActivation);
+    } else if (!ready) {
       page = const SplashScreen();
     } else if (current == null) {
       page = AuthFlow(onDone: _setUser);

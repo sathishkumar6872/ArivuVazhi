@@ -21,6 +21,7 @@ const links = [
   ["/support", "Feedback"],
   ["/notifications", "Notifications"],
   ["/operations", "Operations"],
+  ["/releases", "App releases"],
   ["/storage", "Settings · Storage"],
 ];
 

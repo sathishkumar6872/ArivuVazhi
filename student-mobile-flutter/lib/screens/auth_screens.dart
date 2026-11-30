@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
@@ -49,6 +50,97 @@ class SplashScreen extends StatelessWidget {
           ),
         ),
       ]),
+    );
+  }
+}
+
+/// Shared look for the update and activation screens: mountain backdrop, wordmark, one card.
+class _GateScreen extends StatelessWidget {
+  const _GateScreen({required this.icon, required this.title, required this.body, required this.actions});
+  final IconData icon;
+  final String title;
+  final String body;
+  final List<Widget> actions;
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xFF0A2457),
+      child: Stack(fit: StackFit.expand, children: [
+        Opacity(opacity: 0.4, child: Image.asset(BrandImages.mountain, fit: BoxFit.cover)),
+        Container(
+          color: const Color(0xA606152E),
+          padding: const EdgeInsets.all(24),
+          child: SafeArea(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              children: [
+                const Wordmark(light: true, centered: true),
+                gap(28),
+                Container(
+                  width: 76,
+                  height: 76,
+                  decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0x3319BFFF)),
+                  child: Icon(icon, size: 36, color: const Color(0xFF19BFFF)),
+                ),
+                gap(18),
+                tx(title, color: Colors.white, size: 22, weight: w800, align: TextAlign.center),
+                gap(10),
+                tx(body, color: const Color(0xFFDCEBFF), size: 15, lineHeight: 22, align: TextAlign.center),
+                gap(26),
+                ...actions,
+              ],
+            ),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Shown when the backend says this build is too old or was withdrawn.
+/// Offline practice answers stay queued on the phone; the new version syncs them.
+class UpdateRequiredScreen extends StatelessWidget {
+  const UpdateRequiredScreen({super.key, required this.info});
+  final Map<String, dynamic> info;
+
+  @override
+  Widget build(BuildContext context) {
+    final url = '${info['updateUrl'] ?? ''}';
+    final revoked = info['code'] == 'APP_RELEASE_REVOKED';
+    return _GateScreen(
+      icon: Icons.system_update,
+      title: 'Update ArivuVazhi',
+      body: revoked
+          ? 'This version of the app is no longer supported. Install the latest version to keep learning. Your progress is safe.'
+          : 'A newer version is needed to continue. Install the latest version to keep learning. Your progress is safe.',
+      actions: [
+        if (url.isNotEmpty)
+          AppButton(
+            label: 'Get the update',
+            icon: Icons.download,
+            onPress: () => launchUrl(Uri.parse(url), mode: LaunchMode.externalApplication).catchError((_) => false),
+          )
+        else
+          tx('Ask your ArivuVazhi contact for the new app.', color: const Color(0xFFBFE3FF), align: TextAlign.center),
+      ],
+    );
+  }
+}
+
+/// Shown when this build could not be verified (or set up offline the first time).
+class ActivationFailedScreen extends StatelessWidget {
+  const ActivationFailedScreen({super.key, required this.message, required this.onRetry});
+  final String message;
+  final VoidCallback onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    return _GateScreen(
+      icon: Icons.verified_user_outlined,
+      title: 'Could not set up the app',
+      body: message,
+      actions: [AppButton(label: 'Try again', icon: Icons.refresh, onPress: onRetry)],
     );
   }
 }

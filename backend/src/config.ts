@@ -22,6 +22,28 @@ function encryptionKey(): Buffer {
   return crypto.createHash("sha256").update(`arivuvazhi:${required("JWT_ACCESS_SECRET")}`).digest();
 }
 
+/**
+ * Release-token master keys (AES-256-GCM), separate from every other key.
+ * RELEASE_MASTER_KEYS = "v1:<base64 32 bytes>,v2:<base64 32 bytes>" (old versions kept only to read
+ * existing releases); RELEASE_ACTIVE_KEY_VERSION = the version used for new releases.
+ * Missing keys do not stop the API: activation then answers RELEASE_KEYS_NOT_CONFIGURED.
+ */
+function releaseKeys(): { keys: Map<string, Buffer>; active: string } {
+  const keys = new Map<string, Buffer>();
+  for (const entry of (process.env.RELEASE_MASTER_KEYS || "").split(",").map((item) => item.trim()).filter(Boolean)) {
+    const at = entry.indexOf(":");
+    const version = entry.slice(0, at).trim();
+    const key = Buffer.from(entry.slice(at + 1).trim(), "base64");
+    if (at < 1 || !/^v\d+$/.test(version)) throw new Error("RELEASE_MASTER_KEYS entries must look like v1:<base64 key>");
+    if (key.length !== 32) throw new Error(`Release key ${version} must be 32 bytes, base64 encoded`);
+    if (keys.has(version)) throw new Error(`Release key ${version} is listed twice`);
+    keys.set(version, key);
+  }
+  const active = (process.env.RELEASE_ACTIVE_KEY_VERSION || "").trim() || [...keys.keys()].pop() || "";
+  if (keys.size && !keys.has(active)) throw new Error("RELEASE_ACTIVE_KEY_VERSION is not in RELEASE_MASTER_KEYS");
+  return { keys, active };
+}
+
 const DEMO_ADMIN_PASSWORD = "Admin@12345";
 const DEMO_STUDENT_PASSWORD = "Student@12345";
 
@@ -44,6 +66,7 @@ export const config = {
   jwtAccessSecret: required("JWT_ACCESS_SECRET"),
   jwtRefreshSecret: required("JWT_REFRESH_SECRET"),
   encryptionKey: encryptionKey(),
+  releaseKeys: releaseKeys(),
   corsOrigins: (process.env.CORS_ORIGINS || "http://localhost:3000,http://localhost:3001")
     .split(",")
     .map((item) => item.trim())

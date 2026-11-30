@@ -62,6 +62,8 @@ export const RefreshToken = mongoose.model(
       tokenHash: { type: String, required: true, unique: true },
       expiresAt: { type: Date, required: true },
       revokedAt: { type: Date, default: null },
+      /** Mobile session: the activated app installation it belongs to ("" for web / admin). */
+      installationId: { type: String, default: "", index: true },
     },
     { timestamps: true },
   ),
@@ -584,6 +586,76 @@ export const SyncReceipt = mongoose.model(
 );
 
 SyncReceipt.schema.index({ studentId: 1, idempotencyKey: 1 }, { unique: true });
+
+/** One registered app build. Its encrypted token is embedded in that build only. */
+export const AppRelease = mongoose.model(
+  "AppRelease",
+  new Schema(
+    {
+      id: { type: String, required: true, unique: true },
+      applicationId: { type: String, required: true },
+      releaseIdentity: { type: String, required: true },
+      versionName: { type: String, required: true },
+      buildNumber: { type: Number, required: true },
+      platform: { type: String, enum: ["android", "ios"], required: true },
+      releaseChannel: { type: String, enum: ["pilot", "production", "internal"], default: "pilot" },
+      /** The encrypted token (not a secret by itself: it is inside the APK). */
+      encryptedToken: { type: String, required: true, select: false },
+      tokenHash: { type: String, required: true, unique: true },
+      keyVersion: { type: String, required: true },
+      status: { type: String, enum: ["draft", "active", "deprecated", "revoked", "archived"], default: "draft", index: true },
+      notes: { type: String, default: "" },
+      createdBy: { type: String, default: "" },
+      activatedAt: { type: Date, default: null },
+      revokedAt: { type: Date, default: null },
+      activationCount: { type: Number, default: 0 },
+      lastActivationAt: { type: Date, default: null },
+    },
+    { timestamps: true },
+  ),
+);
+AppRelease.schema.index({ applicationId: 1, platform: 1, buildNumber: 1 }, { unique: true });
+
+/**
+ * An activated app install. The server issues its id and secret on first activation; the
+ * app keeps them in secure storage. Not proof of a physical device, only of this install.
+ */
+export const AppInstallation = mongoose.model(
+  "AppInstallation",
+  new Schema(
+    {
+      id: { type: String, required: true, unique: true },
+      secretHash: { type: String, required: true, select: false },
+      releaseId: { type: String, required: true, index: true },
+      platform: { type: String, default: "android" },
+      deviceLabel: { type: String, default: "" },
+      ipHash: { type: String, default: "", index: true },
+      userId: { type: String, default: "", index: true },
+      activationCount: { type: Number, default: 1 },
+      lastSeenAt: { type: Date, default: () => new Date() },
+      revokedAt: { type: Date, default: null },
+      revokedReason: { type: String, default: "" },
+    },
+    { timestamps: true },
+  ),
+);
+
+/** Release policy (single document id "release"). */
+export const AppReleaseConfig = mongoose.model(
+  "AppReleaseConfig",
+  new Schema(
+    {
+      id: { type: String, required: true, unique: true },
+      /** Off: builds without activation still work (pilot transition). On: mobile clients must activate. */
+      enforceActivation: { type: Boolean, default: false },
+      minAndroidBuild: { type: Number, default: 0 },
+      updateUrl: { type: String, default: "" },
+      /** New installations allowed from one network per hour before activation is refused. */
+      maxNewInstallsPerIpHour: { type: Number, default: 20 },
+    },
+    { timestamps: true },
+  ),
+);
 
 export const AppConfig = mongoose.model(
   "AppConfig",

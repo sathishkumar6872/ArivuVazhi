@@ -17,6 +17,13 @@ const String apiBase = String.fromEnvironment(
 const _accessKey = 'av_m_access';
 const _refreshKey = 'av_m_refresh';
 const _offlineQueueKey = 'av_m_offline_queue';
+const _installIdKey = 'av_m_install_id';
+const _installSecretKey = 'av_m_install_secret';
+
+/// This build's encrypted release token (set by `--dart-define-from-file=.release/release.json`).
+/// Not a secret key: only the backend can read it. Empty in local dev builds.
+const String releaseToken = String.fromEnvironment('RELEASE_TOKEN');
+const String releaseIdentityName = String.fromEnvironment('RELEASE_IDENTITY');
 
 // ---------------------------------------------------------------- storage
 
@@ -99,9 +106,11 @@ class Student {
 // ---------------------------------------------------------------- errors
 
 class ApiError implements Exception {
-  ApiError(this.message, {this.offline = false});
+  ApiError(this.message, {this.offline = false, this.code = '', this.status = 0});
   final String message;
   final bool offline;
+  final String code;
+  final int status;
   @override
   String toString() => message;
 }
@@ -191,7 +200,7 @@ Future<dynamic> _runSync() async {
   final batch = Map<String, dynamic>.from(queue['syncBatch'] as Map);
   final response = await http.post(
     Uri.parse('$apiBase/sync'),
-    headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json'},
+    headers: {'Authorization': 'Bearer $token', 'Content-Type': 'application/json', ...await _installationHeader()},
     body: jsonEncode({
       'practiceAnswers': batch['practiceAnswers'],
       'completeSessionIds': batch['completeSessionIds'],
@@ -221,6 +230,98 @@ Future<dynamic> _runSync() async {
   return payload is Map ? payload['data'] : null;
 }
 
+// ---------------------------------------------------------------- app activation
+
+/// Set when the backend says this build may no longer be used (shows the update screen).
+/// Value: {code, message, minBuild, updateUrl}.
+final ValueNotifier<Map<String, dynamic>?> updateRequired = ValueNotifier(null);
+
+enum ActivationState { ok, skipped, updateRequired, failed, offline }
+
+class ActivationResult {
+  const ActivationResult(this.state, [this.message = '']);
+  final ActivationState state;
+  final String message;
+}
+
+Future<Map<String, String>> _installationHeader() async {
+  final id = await storageGet(_installIdKey);
+  final secret = await storageGet(_installSecretKey);
+  if (id == null || id.isEmpty || secret == null || secret.isEmpty) return {};
+  return {'X-App-Installation': '$id.$secret'};
+}
+
+Future<void> _forgetInstallation() async {
+  await storageDelete(_installIdKey);
+  await storageDelete(_installSecretKey);
+}
+
+/// On launch: proves this build to the backend and registers this install.
+/// Activation alone grants nothing; the student still logs in as before.
+Future<ActivationResult> activateApp() async {
+  if (releaseToken.isEmpty) return const ActivationResult(ActivationState.skipped);
+  final id = await storageGet(_installIdKey);
+  final secret = await storageGet(_installSecretKey);
+  http.Response response;
+  try {
+    response = await http
+        .post(
+          Uri.parse('$apiBase/app/activate'),
+          headers: {'Content-Type': 'application/json'},
+          body: jsonEncode({
+            'releaseToken': releaseToken,
+            'platform': defaultTargetPlatform == TargetPlatform.iOS ? 'ios' : 'android',
+            if (id != null && id.isNotEmpty) 'installationId': id,
+            if (secret != null && secret.isNotEmpty) 'installationSecret': secret,
+          }),
+        )
+        .timeout(const Duration(seconds: 45));
+  } catch (_) {
+    // Offline: an install that activated before keeps working (offline practice, sync later).
+    if (id != null && id.isNotEmpty) return const ActivationResult(ActivationState.offline);
+    return const ActivationResult(ActivationState.failed, 'No connection. Connect to the internet to set up the app.');
+  }
+  dynamic payload;
+  try {
+    payload = jsonDecode(utf8.decode(response.bodyBytes));
+  } catch (_) {
+    payload = <String, dynamic>{};
+  }
+  if (response.statusCode >= 200 && response.statusCode < 300) {
+    final data = Map<String, dynamic>.from((payload as Map)['data'] as Map);
+    await storageSet(_installIdKey, '${data['installationId']}');
+    if (data['installationSecret'] != null) await storageSet(_installSecretKey, '${data['installationSecret']}');
+    return const ActivationResult(ActivationState.ok);
+  }
+  final error = payload is Map && payload['error'] is Map ? Map<String, dynamic>.from(payload['error'] as Map) : <String, dynamic>{};
+  if (response.statusCode == 426) {
+    updateRequired.value = error;
+    return ActivationResult(ActivationState.updateRequired, '${error['message'] ?? ''}');
+  }
+  // Backend without activation yet (older deploy, or keys not configured): carry on as before.
+  if (response.statusCode == 404 || error['code'] == 'RELEASE_KEYS_NOT_CONFIGURED') {
+    return const ActivationResult(ActivationState.skipped);
+  }
+  if (response.statusCode >= 500 || response.statusCode == 429) {
+    // Server trouble or rate limit: let an already activated install carry on.
+    if (id != null && id.isNotEmpty) return const ActivationResult(ActivationState.offline);
+  }
+  return ActivationResult(ActivationState.failed, '${error['message'] ?? 'This app could not be verified.'}');
+}
+
+/// Handles release / session answers that apply to every request.
+Future<void> _checkReleaseResponse(int status, dynamic payload) async {
+  if (payload is! Map || payload['error'] is! Map) return;
+  final error = Map<String, dynamic>.from(payload['error'] as Map);
+  final code = '${error['code'] ?? ''}';
+  if (status == 426 && (code == 'APP_UPDATE_REQUIRED' || code == 'APP_RELEASE_REVOKED')) {
+    updateRequired.value = error;
+  } else if (code == 'APP_ACTIVATION_REQUIRED' || code == 'SESSION_REVOKED') {
+    // This install was signed out or is unknown: activate again on next launch.
+    await _forgetInstallation();
+  }
+}
+
 // ---------------------------------------------------------------- session
 
 Future<bool>? _refreshInFlight;
@@ -233,10 +334,15 @@ Future<bool> _refreshSession() {
       if (refresh == null || refresh.isEmpty) return false;
       final response = await http.post(
         Uri.parse('$apiBase/auth/refresh'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...await _installationHeader()},
         body: jsonEncode({'refreshToken': refresh}),
       );
-      if (response.statusCode < 200 || response.statusCode >= 300) return false;
+      if (response.statusCode < 200 || response.statusCode >= 300) {
+        try {
+          await _checkReleaseResponse(response.statusCode, jsonDecode(response.body));
+        } catch (_) {}
+        return false;
+      }
       final data = (jsonDecode(response.body) as Map)['data'] as Map;
       await storageSet(_accessKey, '${data['accessToken']}');
       await storageSet(_refreshKey, '${data['refreshToken']}');
@@ -255,7 +361,7 @@ Future<void> logoutSession() async {
     try {
       await http.post(
         Uri.parse('$apiBase/auth/logout'),
-        headers: {'Content-Type': 'application/json'},
+        headers: {'Content-Type': 'application/json', ...await _installationHeader()},
         body: jsonEncode({'refreshToken': refreshToken}),
       );
     } catch (_) {}
@@ -274,6 +380,7 @@ Future<dynamic> api(String path, {String method = 'GET', Object? body, bool retr
   if (body != null) headers['Content-Type'] = 'application/json';
   final token = await storageGet(_accessKey);
   if (token != null && token.isNotEmpty) headers['Authorization'] = 'Bearer $token';
+  headers.addAll(await _installationHeader());
   final request = http.Request(method, Uri.parse('$apiBase$path'))..headers.addAll(headers);
   if (body != null) request.body = jsonEncode(body);
 
@@ -295,8 +402,14 @@ Future<dynamic> api(String path, {String method = 'GET', Object? body, bool retr
     payload = <String, dynamic>{};
   }
   if (response.statusCode < 200 || response.statusCode >= 300) {
+    await _checkReleaseResponse(response.statusCode, payload);
     final message = payload is Map && payload['error'] is Map ? payload['error']['message'] : null;
-    throw ApiError(message is String && message.isNotEmpty ? message : 'Request failed');
+    final code = payload is Map && payload['error'] is Map ? '${payload['error']['code'] ?? ''}' : '';
+    throw ApiError(
+      message is String && message.isNotEmpty ? message : 'Request failed',
+      code: code,
+      status: response.statusCode,
+    );
   }
   return payload is Map ? payload['data'] : null;
 }

@@ -6,6 +6,7 @@ import { config } from "../config.js";
 import { AppConfig, Exam, RefreshToken, User } from "../models.js";
 import { audit, publicUser, signAccess, signRefresh } from "../auth.js";
 import { dayKey, HttpError, nid, sha256, wrap } from "../http.js";
+import { assertInstallationAllowed, sessionInstallation } from "../release.js";
 
 export const authRouter = Router();
 
@@ -21,7 +22,8 @@ const loginSchema = z.object({
   password: z.string().min(1),
 });
 
-async function issueSession(user: { id: string; role: string }) {
+/** installationId: the activated mobile install this session belongs to ("" for web / admin). */
+async function issueSession(user: { id: string; role: string }, installationId = "") {
   const settings = await AppConfig.findOne({ id: "app" }).lean();
   const maxSessions = settings?.maxSessions || 5;
   const active = await RefreshToken.find({ userId: user.id, revokedAt: null, expiresAt: { $gt: new Date() } }).sort({ createdAt: 1 });
@@ -35,8 +37,9 @@ async function issueSession(user: { id: string; role: string }) {
     userId: user.id,
     tokenHash: sha256(refreshToken),
     expiresAt: new Date(Date.now() + 30 * 24 * 60 * 60 * 1000),
+    installationId,
   });
-  return { accessToken: signAccess(user), refreshToken };
+  return { accessToken: signAccess(user, installationId), refreshToken };
 }
 
 authRouter.get(
@@ -54,6 +57,8 @@ authRouter.post(
     const email = body.email.toLowerCase();
     const existing = await User.findOne({ email }).lean();
     if (existing) throw new HttpError(409, "An account with this email already exists", "EMAIL_IN_USE");
+    // Mobile: a valid activated install, or (when enforced) an update-required answer.
+    const installationId = await sessionInstallation(req);
     const user = await User.create({
       id: nid(),
       email,
@@ -62,7 +67,8 @@ authRouter.post(
       firstName: body.firstName,
       lastName: body.lastName,
     });
-    const tokens = await issueSession(user);
+    const tokens = await issueSession(user, installationId);
+    if (installationId) await sessionInstallation(req, user.id);
     const fresh = await User.findOne({ id: user.id }).lean();
     res.status(201).json({ data: { user: publicUser(fresh as never), ...tokens } });
   }),
@@ -76,6 +82,7 @@ authRouter.post(
     if (!user || user.status === "suspended") throw new HttpError(401, "Email or password is incorrect", "INVALID_CREDENTIALS");
     const ok = await argon2.verify(user.passwordHash, body.password);
     if (!ok) throw new HttpError(401, "Email or password is incorrect", "INVALID_CREDENTIALS");
+    const installationId = await sessionInstallation(req, user.id);
     const today = dayKey();
     if (user.lastActiveDate !== today) {
       const yesterday = dayKey(new Date(Date.now() - 24 * 60 * 60 * 1000));
@@ -83,7 +90,7 @@ authRouter.post(
       user.lastActiveDate = today;
       await user.save();
     }
-    const tokens = await issueSession(user);
+    const tokens = await issueSession(user, installationId);
     const fresh = await User.findOne({ id: user.id }).lean();
     res.json({ data: { user: publicUser(fresh as never), ...tokens } });
   }),
@@ -108,7 +115,12 @@ authRouter.post(
     if (!stored) throw new HttpError(401, "Refresh token is revoked or expired", "UNAUTHORIZED");
     const user = await User.findOne({ id: payload.sub }).lean();
     if (!user || user.status === "suspended") throw new HttpError(401, "Account is not available", "UNAUTHORIZED");
-    const tokens = await issueSession(user);
+    // The new session keeps the installation of the old one; its release must still be allowed.
+    // A session from before activation is bound now if the app sends its installation.
+    let installationId = stored.installationId || "";
+    if (installationId) await assertInstallationAllowed(installationId);
+    else installationId = await sessionInstallation(req, user.id);
+    const tokens = await issueSession(user, installationId);
     res.json({ data: tokens });
   }),
 );

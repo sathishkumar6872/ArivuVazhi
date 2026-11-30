@@ -10,6 +10,7 @@ import { completeChatGptSignIn } from "./chatgpt-auth.js";
 import { HttpError, nid } from "./http.js";
 import { openApiSpec } from "./openapi.js";
 import { authRouter } from "./routes/auth.js";
+import { appReleaseRouter, releaseAdminRouter } from "./routes/release.js";
 import { studentRouter } from "./routes/student.js";
 import { learningRouter } from "./routes/learning.js";
 import { adminRouter } from "./routes/admin.js";
@@ -28,6 +29,8 @@ function safeEqual(left: string, right: string) {
 
 export function createApp() {
   const app = express();
+  // Render puts one proxy in front: use the client IP it forwards (rate limits, activation limits).
+  if (config.isProd) app.set("trust proxy", 1);
   app.use((req, res, next) => {
     req.requestId = nid();
     res.setHeader("X-Request-Id", req.requestId);
@@ -72,6 +75,8 @@ export function createApp() {
     }
     res.redirect(`${config.adminPortalUrl}/storage?${new URLSearchParams(params)}`);
   });
+  app.use("/api/v1/app", appReleaseRouter);
+  app.use("/api/v1/admin/releases", releaseAdminRouter);
   app.use("/api/v1/admin/storage", storageAdminRouter);
   app.use("/api/v1/admin/pyq", pyqAdminRouter);
   app.use("/api/v1/files", filesRouter);
@@ -129,7 +134,9 @@ export function createApp() {
       return res.status(400).json({ error: { code: "VALIDATION", message: error.issues[0]?.message || "Invalid input", requestId: req.requestId } });
     }
     if (error instanceof HttpError) {
-      return res.status(error.status).json({ error: { code: error.code, message: error.message, requestId: req.requestId } });
+      return res
+        .status(error.status)
+        .json({ error: { code: error.code, message: error.message, ...(error.details || {}), requestId: req.requestId } });
     }
     console.error(JSON.stringify({ requestId: req.requestId, error: error instanceof Error ? error.message : "unknown" }));
     return res.status(500).json({ error: { code: "INTERNAL", message: "Something went wrong", requestId: req.requestId } });
