@@ -1774,18 +1774,14 @@ class Loading extends StatelessWidget {
         ),
       );
     }
+    // The skeleton already shows progress: the label is plain text, with no second spinner.
     return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [
         if (label != null)
           Padding(
             padding: const EdgeInsets.only(bottom: 10),
-            child: Row(
-              children: [
-                spinner,
-                gap(8),
-                Expanded(child: tx(label!, color: palette.muted)),
-              ],
-            ),
+            child: tx(label!, color: palette.muted),
           ),
         SkeletonCards(rows: rows, variant: variant),
       ],
