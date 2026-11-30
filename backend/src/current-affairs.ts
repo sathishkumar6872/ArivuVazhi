@@ -621,7 +621,19 @@ export async function currentAffairsStatus() {
  * In-process 03:00 IST schedule plus a catch-up on boot. A free-tier host that sleeps
  * must also be woken by an external cron calling POST /api/v1/internal/jobs/current-affairs.
  */
-/** Nightly: yesterday's daily feed first, then this night's share of the archive. */
+/** Practice questions for verified items that do not have them yet (never throws). */
+async function makeQuestionsSafely() {
+  try {
+    await makeCurrentAffairsQuestions(QUESTION_ITEMS_PER_NIGHT);
+  } catch (error) {
+    console.warn(`Current affairs questions failed: ${error instanceof Error ? error.message : error}`);
+  }
+}
+
+/**
+ * Nightly: yesterday's daily feed, then practice questions, then this night's share of the archive.
+ * Questions come before the long archive step so a sleeping free-tier host still makes them.
+ */
 export async function runNightly(trigger: "schedule" | "manual") {
   try {
     const start = await startCurrentAffairsJob(trigger);
@@ -629,6 +641,7 @@ export async function runNightly(trigger: "schedule" | "manual") {
   } catch (error) {
     console.warn(`Current affairs job failed: ${error instanceof Error ? error.message : error}`);
   }
+  await makeQuestionsSafely();
   let archive: Awaited<ReturnType<typeof startCurrentAffairsArchive>> = { started: false, reason: "error" };
   try {
     archive = await startCurrentAffairsArchive();
@@ -636,12 +649,8 @@ export async function runNightly(trigger: "schedule" | "manual") {
   } catch (error) {
     console.warn(`Current affairs archive failed: ${error instanceof Error ? error.message : error}`);
   }
-  // Then practice questions from verified items that do not have them yet.
-  try {
-    await makeCurrentAffairsQuestions(QUESTION_ITEMS_PER_NIGHT);
-  } catch (error) {
-    console.warn(`Current affairs questions failed: ${error instanceof Error ? error.message : error}`);
-  }
+  // Archive items found tonight get their questions too.
+  await makeQuestionsSafely();
   return archive;
 }
 
@@ -660,9 +669,17 @@ export function startCurrentAffairsScheduler() {
   };
   scheduleNext();
   const catchUp = setTimeout(() => {
-    // After 03:00 IST, publish yesterday's news if it is still missing.
+    // After 03:00 IST, publish yesterday's news if it is still missing, then write any missing questions.
     if (Date.now() >= new Date(`${dayKey()}T03:00:00+05:30`).getTime()) {
-      void startCurrentAffairsJob("boot").catch((error) => console.warn(`Current affairs catch-up failed: ${error?.message || error}`));
+      void (async () => {
+        try {
+          const start = await startCurrentAffairsJob("boot");
+          if (start.started && running) await running;
+        } catch (error) {
+          console.warn(`Current affairs catch-up failed: ${error instanceof Error ? error.message : error}`);
+        }
+        await makeQuestionsSafely();
+      })();
     }
   }, 60_000);
   catchUp.unref?.();
