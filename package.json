@@ -5,7 +5,7 @@
     "dev:api": "npm run dev --prefix backend",
     "dev:student": "npm run dev --prefix student-web",
     "dev:admin": "npm run dev --prefix admin-portal",
-    "dev:mobile": "npm start --prefix student-mobile",
+    "dev:mobile": "cd student-mobile-flutter && flutter run --dart-define=API_URL=http://10.0.2.2:4000/api/v1",
     "seed": "npm run seed --prefix backend",
     "test": "npm test --prefix backend"
   }

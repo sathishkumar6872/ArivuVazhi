@@ -2,7 +2,7 @@
 
 import { createTheme } from "@mui/material/styles";
 
-/** Shared green brand tokens (aligned with student-mobile). */
+/** Shared green brand tokens (aligned with student-mobile-flutter). */
 const theme = createTheme({
   palette: {
     primary: { main: "#0B3D2E", dark: "#06281E", light: "#16A34A", contrastText: "#FFFFFF" },

@@ -11,7 +11,7 @@ AI-assisted government exam preparation. This workspace contains the product doc
 | Student web | `student-web` | http://localhost:3000 |
 | Admin portal | `admin-portal` | http://localhost:3001 |
 | **Student mobile (Flutter)** | `student-mobile-flutter` | Android APK (iOS and web build from the same code) |
-| Student mobile (React Native, legacy) | `student-mobile` | Kept for reference; frozen on branch `version-0.01` |
+| Student mobile (React Native, legacy) | removed | Old code is on branch `version-0.01` only |
 
 The Flutter app replaced the React Native app on 17 November 2026. New mobile work goes into `student-mobile-flutter` only. See [student-mobile-flutter/README.md](student-mobile-flutter/README.md).
 

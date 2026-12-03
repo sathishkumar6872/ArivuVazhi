@@ -1,6 +1,6 @@
 # ArivuVazhi Student App (Flutter)
 
-The student mobile app for ArivuVazhi. Replaces the React Native app in `../student-mobile` (frozen on branch `version-0.01`). Same backend API, same screens and flows.
+The student mobile app for ArivuVazhi. Replaces the old React Native app (removed from main; code kept on branch `version-0.01`). Same backend API, same screens and flows.
 
 ## Requirements
 
