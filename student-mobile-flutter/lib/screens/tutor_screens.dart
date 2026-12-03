@@ -4,7 +4,6 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/nav.dart';
-import '../widgets/glass.dart';
 import '../widgets/rich_text.dart';
 import '../widgets/ui.dart';
 
@@ -15,10 +14,12 @@ String _plainPreview(String text) => stripLatex(text)
     .replaceAll(RegExp(r'\s+'), ' ')
     .trim();
 
-const _starters = [
-  ('Explain', Icons.menu_book_outlined, Accent.blue, 'Explain this topic'),
-  ('Practice', Icons.help, Accent.blue, 'Give one practice question'),
-  ('Revise', Icons.refresh, Accent.purple, 'Revise the last point'),
+/// Ready-made doubts: one tap opens the chat and asks it (label, icon, accent, question).
+const tutorSuggestions = [
+  ('Explain a topic simply', Icons.menu_book_outlined, Accent.blue, 'Explain Article 14 of the Indian Constitution in simple words'),
+  ('One practice question', Icons.help_outline, Accent.green, 'Give me one practice question for my exam, then explain the answer'),
+  ('Tanglish-la explain', Icons.translate, Accent.purple, 'Photosynthesis-a Tanglish-la simple-ah explain pannu'),
+  ('Revision plan', Icons.event_note_outlined, Accent.orange, 'Make a 7-day revision plan for my exam'),
 ];
 
 class TutorScreen extends StatefulWidget {
@@ -30,10 +31,10 @@ class TutorScreen extends StatefulWidget {
   State<TutorScreen> createState() => _TutorScreenState();
 }
 
+/// AI Tutor home: one clear "ask a doubt" box, ready-made doubts, then earlier conversations.
 class _TutorScreenState extends State<TutorScreen> with SafeState {
   List<dynamic>? items;
   String query = '';
-  String scope = 'Current exam';
   String error = '';
 
   @override
@@ -44,11 +45,8 @@ class _TutorScreenState extends State<TutorScreen> with SafeState {
 
   void load([String? q]) {
     final text = (q ?? query).trim();
-    final params = <String, String>{
-      if (text.isNotEmpty) 'q': text,
-      if (scope == 'Current exam' && widget.user.primaryExamId.isNotEmpty) 'examId': widget.user.primaryExamId,
-    };
-    final search = params.isEmpty ? '' : '?${Uri(queryParameters: params).query}';
+    final search = text.isEmpty ? '' : '?${Uri(queryParameters: {'q': text}).query}';
+    setState(() => error = '');
     api('/tutor/conversations$search').then((v) => safe(() => items = asList(v))).catchError((err) => safe(() => error = errorText(err)));
   }
 
@@ -56,100 +54,90 @@ class _TutorScreenState extends State<TutorScreen> with SafeState {
   Widget build(BuildContext context) {
     final palette = context.palette;
     final go = widget.go;
+    final name = widget.user.firstName.trim();
+    // Search only helps once there are several conversations (or a search is already typed).
+    final showSearch = query.isNotEmpty || (items?.length ?? 0) > 5;
     return AppScreen(children: [
       Header(title: context.t('AI Tutor')),
-      if (error.isNotEmpty) AppBanner(message: error),
       HeroCard(
         art: HeroArt.tutor,
         border: false,
-        margin: const EdgeInsets.only(bottom: 16),
+        margin: const EdgeInsets.only(bottom: 18),
         padding: const EdgeInsets.fromLTRB(16, 18, 16, 18),
         radius: 26,
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Row(children: [
-            Container(
-              width: 60,
-              height: 60,
-              decoration: BoxDecoration(
-                color: const Color(0x332389E8),
-                borderRadius: BorderRadius.circular(18),
-                border: Border.all(color: const Color(0x3319BFFF)),
-              ),
-              child: const Icon(Icons.auto_awesome, size: 30, color: Color(0xFF19BFFF)),
-            ),
-            gap(14),
-            Expanded(
-              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                tx('ArivuVazhi AI Tutor', color: Colors.white, size: 19, weight: w800, lines: 1),
-                gap(4),
-                tx('Tamil, English or Tanglish. Grounded in approved notes.', color: const Color(0xFFDCEBFF), lineHeight: 19, size: 13.5),
-              ]),
-            ),
-          ]),
+          tx(name.isEmpty ? 'Hi! Ask me any doubt' : 'Hi $name! Ask me any doubt', color: Colors.white, size: 20, weight: w800),
+          gap(6),
+          tx(
+            'I explain topics, clear doubts and give practice questions for your exam, in Tamil, English or Tanglish.',
+            color: const Color(0xFFDCEBFF),
+            lineHeight: 20,
+            size: 14,
+          ),
           gap(16),
           Tap(
-            label: 'Start chat',
-            onTap: () => go(AppRoute('chat')),
+            label: 'Type your doubt',
+            onTap: () => go(AppRoute('chat', {'focus': 'true'})),
             child: Container(
-              height: 50,
+              height: 54,
+              padding: const EdgeInsets.only(left: 18, right: 6),
               decoration: BoxDecoration(
                 color: Colors.white,
                 borderRadius: BorderRadius.circular(99),
                 boxShadow: const [BoxShadow(color: Color(0x33061A3A), blurRadius: 14, offset: Offset(0, 6), spreadRadius: -4)],
               ),
-              child: Row(mainAxisAlignment: MainAxisAlignment.center, children: [
-                const Icon(Icons.arrow_forward, size: 22, color: Color(0xFF102A56)),
-                gap(10),
-                tx(context.t('Start chat'), color: const Color(0xFF102A56), size: 16, weight: w800),
+              child: Row(children: [
+                Expanded(child: tx(context.t('Type your doubt…'), color: const Color(0xFF5B6B85), size: 15)),
+                Container(
+                  width: 42,
+                  height: 42,
+                  decoration: const BoxDecoration(shape: BoxShape.circle, color: Color(0xFF123B78)),
+                  child: const Icon(Icons.send_rounded, size: 20, color: Colors.white),
+                ),
               ]),
             ),
           ),
         ]),
       ),
-      Padding(padding: const EdgeInsets.only(bottom: 10), child: tx('Quick prompts', color: palette.primary, size: 18, weight: w800)),
+      Padding(padding: const EdgeInsets.only(bottom: 10), child: tx(context.t('Try asking'), color: palette.primary, size: 18, weight: w800)),
+      for (final (label, icon, accent, question) in tutorSuggestions)
+        AppCard(
+          onPress: () => go(AppRoute('chat', {'starter': question})),
+          child: Row(children: [
+            ColorIcon(icon: icon, accent: accent, size: 42),
+            gap(12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                tx(label, color: palette.ink, weight: w700),
+                tx(question, color: palette.muted, size: 13, lines: 2),
+              ]),
+            ),
+            Icon(Icons.chevron_right, size: 22, color: palette.ink),
+          ]),
+        ),
       Padding(
-        padding: const EdgeInsets.only(bottom: 14),
-        child: Pair([
-          for (final (label, icon, accent, text) in _starters)
-            Tap(
-              label: text,
-              onTap: () => go(AppRoute('chat', {'starter': text})),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 14, horizontal: 4),
-                decoration: glassBox(palette, radius: 20),
-                child: Column(children: [
-                  ColorIcon(icon: icon, accent: accent, size: 46),
-                  gap(8),
-                  tx(label, color: palette.ink, size: 14, weight: w700, align: TextAlign.center),
-                ]),
+        padding: const EdgeInsets.only(top: 8, bottom: 10),
+        child: tx(context.t('Your conversations'), color: palette.primary, size: 18, weight: w800),
+      ),
+      if (showSearch)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 8),
+          child: Row(children: [
+            Expanded(
+              child: PlainInput(
+                value: query,
+                onChanged: (v) => setState(() => query = v),
+                placeholder: 'Search conversations',
+                onSubmit: load,
               ),
             ),
-        ]),
-      ),
-      Segment(
-        options: const ['Current exam', 'All history'],
-        value: scope,
-        onChange: (v) {
-          setState(() => scope = v);
-          load('');
-        },
-      ),
-      Padding(
-        padding: const EdgeInsets.only(top: 4, bottom: 8),
-        child: Row(children: [
-          Expanded(
-            child: PlainInput(
-              value: query,
-              onChanged: (v) => setState(() => query = v),
-              placeholder: 'Search conversations',
-              onSubmit: load,
-            ),
-          ),
-          gap(8),
-          IconBtn(label: 'Search', icon: Icons.search, onPress: load),
-        ]),
-      ),
-      if (items == null && error.isEmpty) const Loading(),
+            gap(8),
+            IconBtn(label: 'Search', icon: Icons.search, onPress: load),
+          ]),
+        ),
+      if (error.isNotEmpty) AppBanner(message: error),
+      if (items == null && error.isNotEmpty) AppButton(label: 'Try again', icon: Icons.refresh, tone: Tone.ghost, onPress: load),
+      if (items == null && error.isEmpty) const Loading(rows: 2),
       for (final item in items ?? const [])
         AppCard(
           onPress: () => go(AppRoute('chat', {'conversationId': item['id']})),
@@ -170,7 +158,12 @@ class _TutorScreenState extends State<TutorScreen> with SafeState {
             Icon(Icons.chevron_right, size: 22, color: palette.ink),
           ]),
         ),
-      if (items != null && items!.isEmpty) const Empty(title: 'No conversations yet', body: 'Start a chat with one doubt.'),
+      if (items != null && items!.isEmpty)
+        Empty(
+          icon: Icons.auto_awesome,
+          title: query.isNotEmpty ? 'No matching conversations' : 'No conversations yet',
+          body: query.isNotEmpty ? 'Try another word.' : 'Your chats with the tutor will be saved here.',
+        ),
     ]);
   }
 }
@@ -246,10 +239,15 @@ class _Message {
 }
 
 class ChatScreen extends StatefulWidget {
-  const ChatScreen({super.key, required this.user, this.conversationId, this.starter, required this.back});
+  const ChatScreen({super.key, required this.user, this.conversationId, this.starter, this.focus = false, required this.back});
   final Student user;
   final String? conversationId;
+
+  /// A ready-made doubt: asked as soon as the chat opens.
   final String? starter;
+
+  /// Opened to type a doubt: the keyboard comes up straight away.
+  final bool focus;
   final VoidCallback back;
 
   @override
@@ -260,7 +258,7 @@ class _ChatScreenState extends State<ChatScreen> with SafeState, WidgetsBindingO
   final _scroll = ScrollController();
   final List<_Message> messages = [];
   late String thread = widget.conversationId ?? '';
-  late String text = widget.starter ?? '';
+  String text = '';
   String error = '';
   bool sending = false;
   final Map<int, String> rated = {};
@@ -269,6 +267,13 @@ class _ChatScreenState extends State<ChatScreen> with SafeState, WidgetsBindingO
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    final starter = widget.starter?.trim() ?? '';
+    if (widget.conversationId == null && starter.isNotEmpty) {
+      text = starter;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted) send();
+      });
+    }
     final id = widget.conversationId;
     if (id == null) return;
     api('/tutor/conversations/$id').then((conversation) {
@@ -351,7 +356,7 @@ class _ChatScreenState extends State<ChatScreen> with SafeState, WidgetsBindingO
     return AppScreen(
       padded: false,
       body: Column(children: [
-        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Header(title: 'Tutor', onBack: widget.back)),
+        Padding(padding: const EdgeInsets.fromLTRB(16, 8, 16, 0), child: Header(title: context.t('AI Tutor'), onBack: widget.back)),
         Expanded(
           child: ListView(
             controller: _scroll,
@@ -359,17 +364,29 @@ class _ChatScreenState extends State<ChatScreen> with SafeState, WidgetsBindingO
             children: [
               for (var i = 0; i < messages.length; i++) _bubble(context, palette, i, messages[i]),
               if (sending) const _TypingBubble(),
-              if (messages.isEmpty)
+              if (messages.isEmpty && !sending) ...[
                 const Empty(
                   icon: Icons.auto_awesome,
                   title: 'Ask one doubt',
-                  body: 'Try “Explain Article 14 in Tanglish” or “Give me one practice question on Fundamental Rights”.',
+                  body: 'Type in Tamil, English or Tanglish. Or tap a question below.',
                 ),
+                for (final (label, _, _, question) in tutorSuggestions)
+                  AppCard(
+                    onPress: () {
+                      setState(() => text = question);
+                      send();
+                    },
+                    child: Row(children: [
+                      Expanded(child: tx(label, color: palette.ink, weight: w700)),
+                      Icon(Icons.north_east_rounded, size: 18, color: palette.muted),
+                    ]),
+                  ),
+              ],
               if (error.isNotEmpty) AppBanner(message: error),
             ],
           ),
         ),
-        // Text-only composer for now (image / document / voice deferred).
+        // Text-only composer: the app has no file picker or recorder yet (the API accepts both).
         Container(
           padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
           decoration: BoxDecoration(color: palette.surface, border: Border(top: BorderSide(color: palette.line))),
@@ -378,9 +395,10 @@ class _ChatScreenState extends State<ChatScreen> with SafeState, WidgetsBindingO
               child: PlainInput(
                 value: text,
                 onChanged: (v) => setState(() => text = v),
-                placeholder: 'Ask anything',
+                placeholder: context.t('Type your doubt…'),
                 onSubmit: send,
                 onFocus: _scrollToEnd,
+                autofocus: widget.focus,
                 height: 40,
                 radius: 12,
                 background: palette.inset,

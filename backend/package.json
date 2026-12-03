@@ -11,7 +11,7 @@
     "release:create": "tsx src/release-cli.ts create",
     "release:verify": "tsx src/release-cli.ts verify",
     "release:keygen": "tsx src/release-cli.ts keygen",
-    "test": "tsx --test src/scoring.test.ts src/governance.test.ts src/storage/errors.test.ts src/pyq/documents.test.ts src/pyq/analysis.test.ts src/release.test.ts",
+    "test": "tsx --test src/scoring.test.ts src/governance.test.ts src/storage/errors.test.ts src/pyq/documents.test.ts src/pyq/analysis.test.ts src/release.test.ts src/practice-speed.test.ts",
     "typecheck": "tsc --noEmit"
   },
   "dependencies": {

@@ -1,0 +1,125 @@
+import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:student/core/app_state.dart';
+import 'package:student/core/nav.dart';
+import 'package:student/screens/home_screens.dart';
+import 'package:student/screens/learn_screens.dart';
+import 'package:student/screens/tutor_screens.dart';
+import 'package:student/widgets/ui.dart';
+
+/// Pumps [child] inside the app scope (palette, language) at a phone-sized screen.
+Future<void> pumpOnPhone(WidgetTester tester, Widget child, {Size size = const Size(360, 780)}) async {
+  tester.view.physicalSize = size;
+  tester.view.devicePixelRatio = 1;
+  addTearDown(tester.view.reset);
+  await tester.pumpWidget(AppScope(
+    state: AppState(),
+    child: MaterialApp(home: Scaffold(body: Padding(padding: const EdgeInsets.all(16), child: child))),
+  ));
+  await tester.pump();
+}
+
+void main() {
+  group('Quick practice difficulty selector', () {
+    for (final size in const [Size(320, 640), Size(360, 780), Size(412, 915)]) {
+      testWidgets('readable labels and 48dp tap targets at ${size.width.toInt()}dp wide', (tester) async {
+        String chosen = 'easy';
+        await pumpOnPhone(
+          tester,
+          StatefulBuilder(
+            builder: (context, setState) => Segment(
+              options: levels,
+              labels: levelName,
+              value: chosen,
+              onChange: (v) => setState(() => chosen = v),
+            ),
+          ),
+          size: size,
+        );
+        expect(tester.takeException(), isNull, reason: 'no overflow');
+        for (final label in const ['Easy', 'Medium', 'Hard']) {
+          final text = find.text(label);
+          expect(text, findsOneWidget, reason: 'display label, not the raw key');
+          final style = tester.widget<AnimatedDefaultTextStyle>(find.ancestor(of: text, matching: find.byType(AnimatedDefaultTextStyle)).first).style;
+          expect(style.fontSize, greaterThanOrEqualTo(segmentFontSize));
+          expect(tester.getSize(find.ancestor(of: text, matching: find.byType(ConstrainedBox)).first).height, greaterThanOrEqualTo(segmentMinHeight));
+        }
+        expect(find.text('easy'), findsNothing);
+        await tester.tap(find.text('Medium'));
+        await tester.pump(const Duration(milliseconds: 300));
+        expect(chosen, 'medium');
+      });
+    }
+
+    testWidgets('all three options share one size; only weight and colour mark the selection', (tester) async {
+      await pumpOnPhone(tester, Segment(options: levels, labels: levelName, value: 'hard', onChange: (_) {}));
+      await tester.pump(const Duration(milliseconds: 300));
+      final sizes = {
+        for (final label in const ['Easy', 'Medium', 'Hard'])
+          tester.widget<AnimatedDefaultTextStyle>(find.ancestor(of: find.text(label), matching: find.byType(AnimatedDefaultTextStyle)).first).style.fontSize,
+      };
+      expect(sizes.length, 1);
+    });
+  });
+
+  group('Loading states', () {
+    testWidgets('a labelled skeleton loader shows one loader (no extra spinner)', (tester) async {
+      await pumpOnPhone(tester, const Loading(label: 'Loading practice…'));
+      expect(find.text('Loading practice…'), findsOneWidget);
+      expect(find.byType(CircularProgressIndicator), findsNothing);
+      expect(find.byType(SkeletonCards), findsOneWidget);
+    });
+
+    for (final variant in [LoadingVariant.list, LoadingVariant.quiz]) {
+      testWidgets('$variant shows only a skeleton', (tester) async {
+        await pumpOnPhone(tester, Loading(variant: variant));
+        expect(find.byType(Text), findsNothing);
+        expect(find.byType(CircularProgressIndicator), findsNothing);
+        expect(find.byType(SkeletonCards), findsOneWidget);
+      });
+    }
+
+    testWidgets('the spinner variant is a single spinner', (tester) async {
+      await pumpOnPhone(tester, const Loading(variant: LoadingVariant.spinner, label: 'Saving'));
+      expect(find.byType(CircularProgressIndicator), findsOneWidget);
+    });
+
+  });
+
+  group('Navigation', () {
+    test('a double tap on the same screen is recognised as the same route', () {
+      final quick = AppRoute('quiz', {'examId': 'e1', 'title': 'Quick practice · Easy', 'difficulty': 'easy'});
+      expect(sameRoute(quick, AppRoute('quiz', {'examId': 'e1', 'title': 'Quick practice · Easy', 'difficulty': 'easy'})), isTrue);
+      expect(sameRoute(quick, AppRoute('quiz', {'examId': 'e1', 'title': 'Quick practice · Medium', 'difficulty': 'medium'})), isFalse);
+      expect(sameRoute(quick, AppRoute('quiz', {'examId': 'e1', 'difficulty': 'easy'})), isFalse);
+      expect(sameRoute(AppRoute('settings'), AppRoute('aiMemory')), isFalse);
+      expect(sameRoute(AppRoute('settings'), AppRoute('settings')), isTrue);
+    });
+
+    test('Settings and AI learning memory are separate screens in the Profile tab', () {
+      expect(tabOf(AppRoute('settings')), TabName.profile);
+      expect(tabOf(AppRoute('aiMemory')), TabName.profile);
+      expect(sameRoute(AppRoute('settings'), AppRoute('aiMemory')), isFalse);
+    });
+  });
+
+  group('AI Tutor', () {
+    test('every ready-made doubt has a label and a full question to send', () {
+      expect(tutorSuggestions, isNotEmpty);
+      for (final (label, _, _, question) in tutorSuggestions) {
+        expect(label.trim(), isNotEmpty);
+        expect(question.trim().length, greaterThan(15));
+      }
+      // Tamil / Tanglish learners see that they can ask in their own way.
+      expect(tutorSuggestions.any((row) => row.$4.contains('Tanglish')), isTrue);
+    });
+  });
+
+  group('Notification centre', () {
+    test('dates show as day and month, and bad dates show nothing', () {
+      expect(notificationDate(DateTime(2026, 12, 2, 10).toIso8601String()), '2 Dec');
+      expect(notificationDate(''), '');
+      expect(notificationDate('not a date'), '');
+    });
+  });
+}

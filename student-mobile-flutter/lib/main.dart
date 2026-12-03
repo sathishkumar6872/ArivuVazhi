@@ -255,6 +255,8 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       return;
     }
     final nextTab = replace ? tabOf(next) : tab;
+    // Double tap: the same screen is already on top, so it is not opened (or started) twice.
+    if (!replace && sameRoute(stacks[nextTab]!.last, next)) return;
     setState(() {
       tab = nextTab;
       final stack = stacks[nextTab]!;
@@ -313,7 +315,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       case 'analytics':
         return AnalyticsScreen(back: back, go: push);
       case 'alerts':
-        return AlertsScreen(back: back);
+        return AlertsScreen(back: back, go: push);
       case 'mocks':
         return MocksScreen(back: back, go: push);
       case 'mockIntro':
@@ -343,13 +345,16 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       case 'tutor':
         return TutorScreen(user: user, go: push);
       case 'chat':
-        return ChatScreen(user: user, conversationId: r.opt('conversationId'), starter: r.opt('starter'), back: back);
+        return ChatScreen(
+            user: user, conversationId: r.opt('conversationId'), starter: r.opt('starter'), focus: r.opt('focus') == 'true', back: back);
       case 'profile':
         return ProfileScreen(user: user, go: push, logout: widget.onLogout);
       case 'editProfile':
         return EditProfileScreen(user: user, onUser: widget.setUser, back: back);
       case 'settings':
-        return SettingsScreen(user: user, onUser: widget.setUser, back: back);
+        return SettingsScreen(user: user, onUser: widget.setUser, back: back, go: push);
+      case 'aiMemory':
+        return AiMemoryScreen(user: user, onUser: widget.setUser, back: back);
       case 'notes':
         return NotesScreen(back: back);
       case 'achievements':

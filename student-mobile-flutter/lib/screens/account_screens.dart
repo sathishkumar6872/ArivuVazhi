@@ -40,12 +40,12 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ('Bookmarks', Icons.bookmark, Accent.orange, 'bookmarks'),
       ('Achievements', Icons.emoji_events, Accent.purple, 'achievements'),
     ];
+    // Notifications open from the bell on Home (their on/off switch is in Settings), so they are not listed here twice.
     final rows = [
       ('Edit profile', Icons.person_outline, 'editProfile'),
       ('Settings', Icons.settings_outlined, 'settings'),
-      ('AI memory', Icons.auto_awesome_outlined, 'settings'),
+      ('AI learning memory', Icons.auto_awesome_outlined, 'aiMemory'),
       ('Help and support', Icons.help_outline, 'support'),
-      ('Notifications', Icons.notifications_none, 'alerts'),
     ];
     final appTamil = user.appLanguage == 'ta';
     final examTamil = user.language == 'ta';
@@ -653,28 +653,26 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SafeState 
 }
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.user, required this.onUser, required this.back});
+  const SettingsScreen({super.key, required this.user, required this.onUser, required this.back, required this.go});
   final Student user;
   final ValueChanged<Student> onUser;
   final VoidCallback back;
+  final Go go;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
 }
 
+/// General app preferences. What the AI Tutor remembers has its own screen ([AiMemoryScreen]).
 class _SettingsScreenState extends State<SettingsScreen> with SafeState {
-  Map<String, dynamic>? memory;
   String message = '';
   String error = '';
 
-  @override
-  void initState() {
-    super.initState();
-    api('/tutor/memory').then((v) => safe(() => memory = asMap(v))).catchError((_) {});
-  }
-
   Future<void> save(Map<String, dynamic> patch) async {
-    setState(() => error = '');
+    setState(() {
+      error = '';
+      message = '';
+    });
     try {
       widget.onUser(Student.fromJson(await api('/profile', method: 'PATCH', body: patch)));
       safe(() => message = 'Saved');
@@ -683,15 +681,12 @@ class _SettingsScreenState extends State<SettingsScreen> with SafeState {
     }
   }
 
-
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final user = widget.user;
-    final prefs = user.preferences;
-    final items = asList(memory?['items']);
+    final prefs = widget.user.preferences;
     return AppScreen(children: [
-      Header(title: context.t('Settings'), onBack: widget.back),
+      Header(title: context.t('Settings'), subtitle: 'App preferences', onBack: widget.back),
       if (error.isNotEmpty) AppBanner(message: error),
       if (message.isNotEmpty) AppBanner(tone: BannerTone.success, message: message),
       AppCard(
@@ -707,7 +702,7 @@ class _SettingsScreenState extends State<SettingsScreen> with SafeState {
           SwitchRow(
             icon: Icons.notifications_none,
             title: context.t('Notifications'),
-            subtitle: 'In-app updates under the bell',
+            subtitle: 'Exam and support updates under the bell on Home',
             value: prefs['notifications'] == true,
             onChanged: (on) => save({'preferences': {...prefs, 'notifications': on}}),
           ),
@@ -736,79 +731,171 @@ class _SettingsScreenState extends State<SettingsScreen> with SafeState {
       ),
       Padding(
         padding: const EdgeInsets.only(bottom: 8),
-        child: tx('Profile name, phone, education and exam goal are under Edit profile.', color: palette.muted),
+        child: tx(
+          'Name, phone, education and exam goal are under Edit profile. What the AI Tutor remembers is under Profile, AI learning memory.',
+          color: palette.muted,
+        ),
       ),
-      Padding(padding: const EdgeInsets.symmetric(vertical: 8), child: tx(context.t('AI memory'), color: palette.ink, weight: w700)),
+    ]);
+  }
+}
+
+class AiMemoryScreen extends StatefulWidget {
+  const AiMemoryScreen({super.key, required this.user, required this.onUser, required this.back});
+  final Student user;
+  final ValueChanged<Student> onUser;
+  final VoidCallback back;
+
+  @override
+  State<AiMemoryScreen> createState() => _AiMemoryScreenState();
+}
+
+/// What the AI Tutor remembers about the student: view, correct, remove, reset, switch off.
+class _AiMemoryScreenState extends State<AiMemoryScreen> with SafeState {
+  Map<String, dynamic>? memory;
+  String message = '';
+  String error = '';
+  bool busy = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  void _load() {
+    setState(() => error = '');
+    api('/tutor/memory')
+        .then((v) => safe(() => memory = asMap(v)))
+        .catchError((err) => safe(() => error = errorText(err, 'Could not load memory')));
+  }
+
+  /// One change at a time, so a second tap cannot send the same request twice.
+  Future<void> _run(Future<void> Function() action, String done) async {
+    if (busy) return;
+    setState(() {
+      busy = true;
+      error = '';
+      message = '';
+    });
+    try {
+      await action();
+      safe(() => message = done);
+    } catch (err) {
+      safe(() => error = errorText(err));
+    } finally {
+      safe(() => busy = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final items = asList(memory?['items']);
+    final enabled = widget.user.aiMemoryEnabled;
+    return AppScreen(children: [
+      Header(title: context.t('AI learning memory'), subtitle: 'What the AI Tutor remembers', onBack: widget.back),
+      if (error.isNotEmpty) AppBanner(message: error),
+      if (message.isNotEmpty) AppBanner(tone: BannerTone.success, message: message),
+      AppCard(
+        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          tx('How it helps', color: palette.ink, weight: w800),
+          gap(4),
+          tx(
+            'The tutor notes the topics you find difficult and how you like explanations, so its next answers fit you better. '
+            'Only you can see these notes. Correct them, remove one, or switch memory off at any time.',
+            color: palette.muted,
+            lineHeight: 20,
+          ),
+        ]),
+      ),
       AppCard(
         padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
         child: SwitchRow(
           icon: Icons.auto_awesome_outlined,
           title: 'Learning memory',
-          subtitle: 'Tutor remembers what you find difficult',
-          value: user.aiMemoryEnabled,
+          subtitle: enabled ? 'On: the tutor uses these notes' : 'Off: the tutor does not use or add notes',
+          value: enabled,
           divider: false,
-          onChanged: (enabled) async {
-            try {
-              widget.onUser(Student.fromJson(await api('/profile', method: 'PATCH', body: {'aiMemoryEnabled': enabled})));
-              await api('/tutor/memory', method: 'PATCH', body: {'enabled': enabled});
-            } catch (err) {
-              safe(() => error = errorText(err));
-            }
-          },
+          onChanged: (on) => _run(() async {
+            widget.onUser(Student.fromJson(await api('/profile', method: 'PATCH', body: {'aiMemoryEnabled': on})));
+            final next = await api('/tutor/memory', method: 'PATCH', body: {'enabled': on});
+            safe(() => memory = asMap(next));
+          }, on ? 'Learning memory is on' : 'Learning memory is off'),
         ),
       ),
-      for (final item in items.take(4))
-        Field(
-          key: ValueKey('memory-${item['id']}'),
-          label: 'Memory item',
-          value: str(item['text']),
-          onChanged: (text) => setState(() {
-            memory = {
-              ...memory!,
-              'items': items.map((row) => row['id'] == item['id'] ? {...asMap(row), 'text': text} : row).toList(),
-            };
-          }),
-        ),
-      Padding(
-        padding: const EdgeInsets.only(top: 4),
-        child: Pair([
-          if (items.isNotEmpty)
-            AppButton(
-              label: 'Save',
-              icon: Icons.save_outlined,
-              tone: Tone.ghost,
-              onPress: () async {
-                try {
-                  final next = await api('/tutor/memory', method: 'PATCH', body: {
-                    'items': items.map((item) => {'id': item['id'], 'text': item['text']}).toList(),
-                  });
-                  safe(() {
-                    memory = asMap(next);
-                    message = 'Memory corrections saved';
-                  });
-                } catch (err) {
-                  safe(() => error = errorText(err));
-                }
-              },
+      if (memory == null && error.isEmpty) const Loading(rows: 2),
+      if (memory == null && error.isNotEmpty) AppButton(label: 'Try again', icon: Icons.refresh, tone: Tone.ghost, onPress: _load),
+      if (memory != null && items.isEmpty)
+        const Empty(title: 'Nothing remembered yet', body: 'Chat with the AI Tutor. Notes about your learning will appear here.'),
+      for (final item in items)
+        Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          Expanded(
+            child: Field(
+              key: ValueKey('memory-${item['id']}'),
+              label: 'Memory note',
+              value: str(item['text']),
+              onChanged: (text) => setState(() {
+                memory = {
+                  ...memory!,
+                  'items': items.map((row) => row['id'] == item['id'] ? {...asMap(row), 'text': text} : row).toList(),
+                };
+              }),
             ),
-          AppButton(
-            label: 'Reset',
-            icon: Icons.refresh,
-            tone: Tone.danger,
-            onPress: () async {
-              try {
-                await api('/tutor/memory/reset', method: 'POST');
-                safe(() {
-                  memory = {...?memory, 'items': <dynamic>[]};
-                  message = 'Memory cleared';
-                });
-              } catch (err) {
-                safe(() => error = errorText(err));
-              }
-            },
+          ),
+          gap(8),
+          Padding(
+            padding: const EdgeInsets.only(top: 26),
+            child: IconBtn(
+              label: 'Remove note',
+              icon: Icons.delete_outline,
+              disabled: busy,
+              onPress: () => _run(() async {
+                await api('/tutor/memory/${item['id']}', method: 'DELETE');
+                safe(() => memory = {...memory!, 'items': items.where((row) => row['id'] != item['id']).toList()});
+              }, 'Note removed'),
+            ),
           ),
         ]),
-      ),
+      if (items.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(top: 4),
+          child: Pair([
+            AppButton(
+              label: 'Save corrections',
+              icon: Icons.save_outlined,
+              tone: Tone.ghost,
+              disabled: busy,
+              onPress: () => _run(() async {
+                final next = await api('/tutor/memory', method: 'PATCH', body: {
+                  'items': items
+                      .where((item) => str(item['text']).trim().isNotEmpty)
+                      .map((item) => {'id': item['id'], 'text': item['text']})
+                      .toList(),
+                });
+                safe(() => memory = asMap(next));
+              }, 'Corrections saved'),
+            ),
+            AppButton(
+              label: 'Reset all',
+              icon: Icons.refresh,
+              tone: Tone.danger,
+              disabled: busy,
+              onPress: () => unawaited(showConfirm(
+                context,
+                title: 'Reset AI memory?',
+                body: 'All notes the tutor saved about your learning will be deleted. This cannot be undone.',
+                confirm: 'Reset',
+                cancel: 'Keep',
+                danger: true,
+                onConfirm: () => _run(() async {
+                  await api('/tutor/memory/reset', method: 'POST');
+                  safe(() => memory = {...?memory, 'items': <dynamic>[]});
+                }, 'Memory cleared'),
+              )),
+            ),
+          ]),
+        ),
     ]);
   }
 }

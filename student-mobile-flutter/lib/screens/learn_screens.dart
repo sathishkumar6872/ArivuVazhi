@@ -599,7 +599,7 @@ class _PracticeScreenState extends State<PracticeScreen> with SafeState {
         ),
       Segment(options: const ['Subjects', 'Topics', 'Saved', 'History'], value: tab, onChange: (v) => setState(() => tab = v)),
       if (error.isNotEmpty) AppBanner(message: error),
-      if (loading) const Loading(label: 'Loading practice…'),
+      if (loading) const Loading(),
       if (!loading && !hasExam)
         const Empty(title: 'Choose an exam', body: 'Open the Exams tab, pick an exam, then set it as your current exam.'),
       if (!loading && hasExam && tab == 'Subjects')
@@ -607,7 +607,7 @@ class _PracticeScreenState extends State<PracticeScreen> with SafeState {
           padding: const EdgeInsets.only(bottom: 14),
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
             Padding(padding: const EdgeInsets.only(bottom: 6), child: tx('Quick practice level', color: palette.muted, weight: w700)),
-            Segment(options: levels, value: difficulty, onChange: (v) => setState(() => difficulty = v)),
+            Segment(options: levels, labels: levelName, value: difficulty, onChange: (v) => setState(() => difficulty = v)),
             if (open[difficulty] == true)
               AppButton(
                 label: 'Quick 5 · ${levelName[difficulty]}',
@@ -846,10 +846,17 @@ class _QuizScreenState extends State<QuizScreen> with SafeState {
   late String kind = widget.route.opt('retryOf') != null ? 'retry' : 'practice';
   Timer? _timer;
 
+  /// A set is being prepared: "Try again" does nothing until it finishes (no duplicate starts).
+  bool loading = false;
+
   @override
   void initState() {
     super.initState();
-    _timer = Timer.periodic(const Duration(seconds: 1), (_) => safe(() => elapsed += 1));
+    _timer = Timer.periodic(const Duration(seconds: 1), (_) => safe(() {
+          if (!loading) {
+            elapsed += 1;
+          }
+        }));
     _load();
   }
 
@@ -860,8 +867,10 @@ class _QuizScreenState extends State<QuizScreen> with SafeState {
   }
 
   void _load() {
+    if (loading) return;
     final route = widget.route;
     setState(() {
+      loading = true;
       sessionId = '';
       questions = [];
       index = 0;
@@ -906,7 +915,7 @@ class _QuizScreenState extends State<QuizScreen> with SafeState {
         sessionId = str(session['id']);
         questions = asList(session['questions']);
       });
-    }).catchError((err) => safe(() => error = errorText(err)));
+    }).catchError((err) => safe(() => error = errorText(err))).whenComplete(() => safe(() => loading = false));
   }
 
   Future<void> answer(dynamic question, String key) async {
@@ -975,7 +984,8 @@ class _QuizScreenState extends State<QuizScreen> with SafeState {
               ]),
         children: [
       Header(title: route.param('title'), subtitle: subtitle, onBack: widget.back),
-      if (question == null && error.isEmpty) const Loading(variant: LoadingVariant.quiz, label: 'Preparing your questions…'),
+      if (question == null && error.isEmpty)
+        const Loading(variant: LoadingVariant.quiz),
       if (error.isNotEmpty && question == null) ...[
         Empty(title: locked ? 'Level locked' : 'Could not start practice', body: error),
         locked

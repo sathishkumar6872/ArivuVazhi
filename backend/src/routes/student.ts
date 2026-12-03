@@ -474,9 +474,30 @@ studentRouter.get(
       .sort({ createdAt: -1 })
       .limit(50)
       .lean();
+    // Only this student's own read state: never the readBy list (other students' ids).
     res.json({
-      data: items.map((item) => ({ ...item, read: item.readBy.includes(owner(req)) })),
+      data: items.map((item) => ({
+        id: item.id,
+        title: item.title,
+        body: item.body,
+        channel: item.channel,
+        createdAt: item.createdAt,
+        read: item.readBy.includes(owner(req)),
+      })),
     });
+  }),
+);
+
+/** Mark every notification this student can see as read (one call for "Mark all as read"). */
+studentRouter.post(
+  "/notifications/read-all",
+  wrap(async (req, res) => {
+    const me = owner(req);
+    const result = await Notification.updateMany(
+      { status: "delivered", $or: [{ userId: "" }, { userId: me }], readBy: { $ne: me } },
+      { $addToSet: { readBy: me } },
+    );
+    res.json({ data: { marked: result.modifiedCount } });
   }),
 );
 

@@ -3,7 +3,7 @@ import { HttpError, dayKey, nid } from "./http.js";
 import { nextIstRun, stemKey } from "./governance.js";
 import { Bookmark, DailyMockSet, Exam, JobLock, JobRun, MockAttempt, MockTest, PracticeSession, Question, QuestionReport, QuestionSeen, User } from "./models.js";
 import { ensureDailyMock, generateDailyMockSet } from "./daily-mock.js";
-import { autoReviewQuestions } from "./question-ai.js";
+import { autoReviewQuestions, topUpPracticeBank } from "./question-ai.js";
 import { runScheduledDiscovery } from "./pyq/discovery.js";
 
 const JOB = "daily_mock_sets";
@@ -104,7 +104,7 @@ async function execute(run: InstanceType<typeof JobRun>, trigger: Trigger) {
       onboardingComplete: true,
       lastActiveDate: { $gte: activeSince },
     })
-      .select("id examIds primaryExamId")
+      .select("id examIds primaryExamId language")
       .lean();
     const examIds = [...new Set(students.flatMap((student) => [student.primaryExamId, ...(student.examIds || [])]).filter(Boolean))];
     // Each exam has one daily mock built from its pattern; create/refresh it before generating.
@@ -145,10 +145,11 @@ async function execute(run: InstanceType<typeof JobRun>, trigger: Trigger) {
     // Housekeeping after the sets: AI-check the review backlog and drop week-old leftovers.
     // Failures here never fail the run; the sets are what students need.
     try {
+      const bank = await topUpPracticeBank({ examIds, languages: bankLanguages(students), limit: BANK_GENERATIONS_PER_NIGHT });
       const reviewed = await reviewBacklog();
       const cleaned = await cleanupOldData();
       const pyqDiscovery = await runScheduledDiscovery();
-      console.log(JSON.stringify({ job: JOB, housekeeping: { reviewed, ...cleaned, pyqDiscovery } }));
+      console.log(JSON.stringify({ job: JOB, housekeeping: { bank, reviewed, ...cleaned, pyqDiscovery } }));
     } catch (error) {
       console.warn(`Daily housekeeping failed: ${error instanceof Error ? error.message : error}`);
     }
@@ -195,6 +196,22 @@ export function startDailyMockScheduler() {
     }
   }, 30_000);
   catchUp.unref?.();
+}
+
+/** AI generations per night for the shared practice bank (ChatGPT plan; 0 turns it off). */
+const BANK_GENERATIONS_PER_NIGHT = Math.max(0, Number(process.env.PRACTICE_BANK_PER_NIGHT ?? 40) || 0);
+
+/** Exam id -> the question languages its active students practise in. */
+function bankLanguages(students: Array<{ primaryExamId?: string | null; examIds?: string[] | null; language?: string | null }>) {
+  const languages = new Map<string, Set<"en" | "ta">>();
+  for (const student of students) {
+    const language = student.language === "ta" ? "ta" : "en";
+    for (const examId of [student.primaryExamId, ...(student.examIds || [])].filter(Boolean) as string[]) {
+      if (!languages.has(examId)) languages.set(examId, new Set());
+      languages.get(examId)!.add(language);
+    }
+  }
+  return languages;
 }
 
 function todayTwoAm() {

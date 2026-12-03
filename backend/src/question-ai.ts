@@ -7,6 +7,7 @@ import { assertAiBudgetAvailable, estimateAiInr } from "./ai-budget.js";
 import { AiUsage, AppConfig, Exam, PracticeSession, Question, QuestionSeen, Subject, Topic, User } from "./models.js";
 import { stemKey } from "./governance.js";
 import { getOpenAiSettings } from "./openai-settings.js";
+import { knownLevel, planBankTopUp, type BankSlot } from "./practice-speed.js";
 
 const AI_TIMEOUT_MS = 55_000;
 
@@ -37,7 +38,9 @@ const generatedQuestionSchema = z.object({
   ),
   correctKey: z.enum(["A", "B", "C", "D"]),
   explanation: z.string().min(8).max(1200),
-  difficulty: z.enum(["easy", "medium", "hard"]).optional(),
+  // Informational only (a question always gets the requested level). A label in another
+  // language ("எளிது") must not throw away an otherwise good question.
+  difficulty: z.preprocess(knownLevel, z.enum(["easy", "medium", "hard"]).optional()),
 });
 
 export type GeneratedMcq = z.infer<typeof generatedQuestionSchema>;
@@ -367,6 +370,8 @@ export async function generateForStudent(input: {
   feature: string;
   /** daily_mock questions are kept out of practice. */
   source?: "student_ai" | "daily_mock";
+  /** Wait for the AI answer check (background jobs) instead of running it after returning. */
+  reviewInline?: boolean;
 }) {
   const label = (item: { name: string; nameEn?: string | null; nameTa?: string | null }) =>
     input.language === "ta" ? item.nameTa || item.name : item.nameEn || item.name;
@@ -417,14 +422,16 @@ export async function generateForStudent(input: {
       })),
     );
     // A second AI pass checks the answers; passing questions join the shared pool.
-    void autoReviewQuestions(docs.map((doc) => doc.id)).catch((error) =>
+    const review = autoReviewQuestions(docs.map((doc) => doc.id)).catch((error) =>
       console.warn(`Auto-review failed: ${error instanceof Error ? error.message : error}`),
     );
+    if (input.reviewInline) await review;
   }
   const tokens = Math.ceil(JSON.stringify(generated).length / 4);
   await AiUsage.create({
     id: nid(),
-    userId: input.studentId,
+    // Shared bank top-ups have no student.
+    userId: input.studentId || "system",
     provider,
     feature: input.feature,
     tokens,
@@ -434,6 +441,68 @@ export async function generateForStudent(input: {
 }
 
 const prefetching = new Set<string>();
+
+/** Published shared questions a topic / level / language slot should hold before a student needs it. */
+export const BANK_TARGET = 10;
+const BANK_BATCH = 8;
+
+/**
+ * Nightly: fill thin Easy and Medium slots of the shared practice bank, so a student's first set
+ * in a topic comes from the bank (well under a second) instead of waiting ~20 s on live AI.
+ * Only exams and languages of active students; at most `limit` AI generations per run.
+ * New questions go through the same AI answer check; only the ones that pass are published.
+ */
+export async function topUpPracticeBank(input: { examIds: string[]; languages: Map<string, Set<"en" | "ta">>; limit: number }) {
+  let generated = 0;
+  let published = 0;
+  if (input.limit <= 0 || !input.examIds.length) return { slots: 0, generated, published };
+  const exams = await Exam.find({ id: { $in: input.examIds }, lifecycle: "published" }).lean();
+  const slots: BankSlot[] = [];
+  for (const exam of exams) {
+    const topics = await Topic.find({ examId: exam.id, status: "published", kind: { $ne: "current_affairs" } }).select("id").lean();
+    if (!topics.length) continue;
+    const counts = await Question.aggregate<{ _id: { t: string; d: string; l: string }; n: number }>([
+      { $match: { examId: exam.id, status: "published", flagged: { $ne: true }, source: { $ne: "pyq" }, topicId: { $in: topics.map((topic) => topic.id) } } },
+      { $group: { _id: { t: "$topicId", d: "$difficulty", l: "$language" }, n: { $sum: 1 } } },
+    ]);
+    const have = new Map(counts.map((row) => [`${row._id.t}|${row._id.d}|${row._id.l}`, row.n]));
+    for (const topic of topics) {
+      for (const difficulty of ["easy", "medium"] as const) {
+        for (const language of input.languages.get(exam.id) || new Set<"en" | "ta">(["en"])) {
+          slots.push({ examId: exam.id, topicId: topic.id, difficulty, language, ready: have.get(`${topic.id}|${difficulty}|${language}`) || 0 });
+        }
+      }
+    }
+  }
+  const plan = planBankTopUp(slots, BANK_TARGET, input.limit);
+  const byExam = new Map(exams.map((exam) => [exam.id, exam]));
+  for (const slot of plan) {
+    try {
+      const anchor = await pickTopicAnchor({ examId: slot.examId, topicId: slot.topicId });
+      const existing = await Question.find({ examId: slot.examId, topicId: slot.topicId, language: slot.language }).select("stem").sort({ createdAt: -1 }).limit(30).lean();
+      const { docs } = await generateForStudent({
+        studentId: "",
+        exam: byExam.get(slot.examId)!,
+        subject: anchor.subject,
+        topic: anchor.topic,
+        language: slot.language,
+        difficulty: slot.difficulty,
+        count: BANK_BATCH,
+        avoidStems: existing.map((row) => row.stem),
+        feature: "practice_bank",
+        reviewInline: true,
+      });
+      generated += docs.length;
+      published += await Question.countDocuments({ id: { $in: docs.map((doc) => doc.id) }, status: "published" });
+    } catch (error) {
+      const code = (error as { code?: string }).code;
+      console.warn(`Practice bank top-up failed: ${error instanceof Error ? error.message : error}`);
+      // Budget exhausted or no provider: every remaining call would fail the same way.
+      if (code === "AI_BUDGET" || code === "AI_UNAVAILABLE") break;
+    }
+  }
+  return { slots: plan.length, generated, published };
+}
 
 /** Prepare the student's next practice set in the background so the next start is instant. */
 function prefetchPractice(input: {

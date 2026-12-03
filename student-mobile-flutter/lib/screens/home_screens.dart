@@ -1737,62 +1737,96 @@ class StatTile extends StatelessWidget {
 }
 
 class AlertsScreen extends StatefulWidget {
-  const AlertsScreen({super.key, required this.back});
+  const AlertsScreen({super.key, required this.back, required this.go});
   final VoidCallback back;
+  final Go go;
 
   @override
   State<AlertsScreen> createState() => _AlertsScreenState();
 }
 
+/// Notification centre: received notifications with read / unread state. The on/off
+/// preference lives in Settings (linked from the header), not on a second page.
 class _AlertsScreenState extends State<AlertsScreen> with SafeState {
   List<dynamic>? items;
   String error = '';
+  bool marking = false;
 
   @override
   void initState() {
     super.initState();
+    _load();
+  }
+
+  void _load() {
+    setState(() => error = '');
     api('/notifications')
         .then((value) => safe(() => items = asList(value)))
         .catchError((err) => safe(() => error = errorText(err)));
   }
 
+  Future<void> _markRead(dynamic item) async {
+    if (item['read'] == true) return;
+    try {
+      await api('/notifications/${item['id']}/read', method: 'POST');
+      safe(() => items = items!.map((row) => row['id'] == item['id'] ? {...asMap(row), 'read': true} : row).toList());
+    } catch (err) {
+      safe(() => error = errorText(err));
+    }
+  }
+
+  Future<void> _markAll() async {
+    if (marking) return;
+    setState(() {
+      marking = true;
+      error = '';
+    });
+    try {
+      await api('/notifications/read-all', method: 'POST');
+      safe(() => items = items!.map((row) => {...asMap(row), 'read': true}).toList());
+    } catch (err) {
+      safe(() => error = errorText(err));
+    } finally {
+      safe(() => marking = false);
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
+    final unread = (items ?? const []).where((item) => item['read'] != true).length;
     return AppScreen(
       children: [
-        Header(title: context.t('Notifications'), onBack: widget.back),
+        Header(
+          title: context.t('Notifications'),
+          subtitle: items == null ? null : (unread > 0 ? '$unread new' : 'All caught up'),
+          onBack: widget.back,
+          right: Tap(
+            label: 'Notification settings',
+            onTap: () => widget.go(AppRoute('settings')),
+            child: Icon(Icons.tune_rounded, size: 24, color: palette.ink),
+          ),
+        ),
         if (error.isNotEmpty) AppBanner(message: error),
         if (items == null && error.isEmpty) const Loading(),
+        if (items == null && error.isNotEmpty) AppButton(label: 'Try again', icon: Icons.refresh, tone: Tone.ghost, onPress: _load),
+        if (unread > 0)
+          AppButton(label: 'Mark all as read', icon: Icons.done_all, tone: Tone.ghost, loading: marking, onPress: _markAll),
         for (final item in items ?? const [])
           AppCard(
-            onPress: () async {
-              try {
-                await api('/notifications/${item['id']}/read', method: 'POST');
-                safe(
-                  () => items = items!
-                      .map(
-                        (row) => row['id'] == item['id']
-                            ? {...asMap(row), 'read': true}
-                            : row,
-                      )
-                      .toList(),
-                );
-              } catch (err) {
-                safe(() => error = errorText(err));
-              }
-            },
+            onPress: () => _markRead(item),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                tx(str(item['title']), color: palette.ink, weight: w700),
+                Row(children: [
+                  Expanded(child: tx(str(item['title']), color: palette.ink, weight: w700)),
+                  if (item['read'] != true) tx('New', color: palette.green, weight: w800, size: 13),
+                ]),
                 tx(str(item['body']), color: palette.muted),
-                gap(6),
-                tx(
-                  item['read'] == true ? 'Read' : 'New',
-                  color: item['read'] == true ? palette.muted : palette.green,
-                  weight: w700,
-                ),
+                if (notificationDate(str(item['createdAt'])).isNotEmpty) ...[
+                  gap(6),
+                  tx(notificationDate(str(item['createdAt'])), color: palette.muted, size: 12),
+                ],
               ],
             ),
           ),
@@ -1804,4 +1838,12 @@ class _AlertsScreenState extends State<AlertsScreen> with SafeState {
       ],
     );
   }
+}
+
+/// "2 Dec" style date of a notification, in the phone's time zone ('' when missing).
+String notificationDate(String iso) {
+  final date = DateTime.tryParse(iso)?.toLocal();
+  if (date == null) return '';
+  const months = ['Jan', 'Feb', 'Mar', 'Apr', 'May', 'Jun', 'Jul', 'Aug', 'Sep', 'Oct', 'Nov', 'Dec'];
+  return '${date.day} ${months[date.month - 1]}';
 }

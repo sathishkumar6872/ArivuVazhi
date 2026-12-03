@@ -704,6 +704,7 @@ class PlainInput extends StatefulWidget {
     this.background,
     this.radius = 14,
     this.sendAction = false,
+    this.autofocus = false,
   });
   final String value;
   final ValueChanged<String> onChanged;
@@ -714,6 +715,9 @@ class PlainInput extends StatefulWidget {
   final Color? background;
   final double radius;
   final bool sendAction;
+
+  /// Open the keyboard as soon as the screen shows (e.g. the tutor chat opened to type a doubt).
+  final bool autofocus;
 
   @override
   State<PlainInput> createState() => _PlainInputState();
@@ -769,6 +773,7 @@ class _PlainInputState extends State<PlainInput> {
       child: TextField(
         controller: _controller,
         focusNode: _focus,
+        autofocus: widget.autofocus,
         onChanged: widget.onChanged,
         onSubmitted: (_) => widget.onSubmit?.call(),
         textInputAction: widget.sendAction
@@ -865,16 +870,26 @@ class ProgressBar extends StatelessWidget {
   }
 }
 
+/// Label size of [Segment] options: readable next to the selected pill and the rest of the UI.
+const segmentFontSize = 15.0;
+
+/// Minimum tap height of a [Segment] option (Material guideline: 48).
+const segmentMinHeight = 48.0;
+
 class Segment extends StatelessWidget {
   const Segment({
     super.key,
     required this.options,
     required this.value,
     required this.onChange,
+    this.labels,
   });
   final List<String> options;
   final String value;
   final ValueChanged<String> onChange;
+
+  /// Display text per option (e.g. 'easy' -> 'Easy'); the option itself is shown when missing.
+  final Map<String, String>? labels;
 
   @override
   Widget build(BuildContext context) {
@@ -925,25 +940,30 @@ class Segment extends StatelessWidget {
                   for (final option in options)
                     Expanded(
                       child: Tap(
-                        label: option,
+                        label: labels?[option] ?? option,
                         onTap: () => onChange(option),
-                        child: Padding(
-                          padding: const EdgeInsets.symmetric(vertical: 9),
-                          child: AnimatedDefaultTextStyle(
-                            duration: const Duration(milliseconds: 200),
-                            style: TextStyle(
-                              color: option == value
-                                  ? Colors.white
-                                  : palette.muted,
-                              fontWeight: w700,
-                              fontSize: 13,
-                              fontFamily: headingFont, // AnimatedDefaultTextStyle replaces the theme font
-                            ),
-                            child: Text(
-                              option,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              textAlign: TextAlign.center,
+                        child: ConstrainedBox(
+                          constraints: const BoxConstraints(minHeight: segmentMinHeight),
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 10),
+                            child: Center(
+                              child: AnimatedDefaultTextStyle(
+                                duration: const Duration(milliseconds: 200),
+                                style: TextStyle(
+                                  // Unselected options use the body ink (not the muted grey) so all three read clearly.
+                                  color: option == value ? Colors.white : palette.ink,
+                                  fontWeight: option == value ? w800 : w600,
+                                  fontSize: segmentFontSize,
+                                  height: 1.2,
+                                  fontFamily: headingFont, // AnimatedDefaultTextStyle replaces the theme font
+                                ),
+                                child: Text(
+                                  labels?[option] ?? option,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  textAlign: TextAlign.center,
+                                ),
+                              ),
                             ),
                           ),
                         ),

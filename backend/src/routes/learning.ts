@@ -13,6 +13,7 @@ const MOCK_RETRY_AFTER_MS = 10 * 60 * 1000;
 import { scoreAttempt } from "../scoring.js";
 import { escapeRegex, unlockHint, type PracticeLevel } from "../governance.js";
 import { NO_PROGRESS, topicProgress } from "../practice-progress.js";
+import { singleFlight } from "../practice-speed.js";
 import {
   AiUsage,
   AppConfig,
@@ -79,6 +80,9 @@ async function topicNames(ids: string[], language: "en" | "ta") {
   return new Map(topics.map((topic) => [topic.id, (language === "ta" ? topic.nameTa : topic.nameEn) || topic.name]));
 }
 
+/** Practice starts being prepared right now, by student + request (see singleFlight). */
+const startingPractice = new Map<string, Promise<unknown>>();
+
 learningRouter.post(
   "/practice/sessions",
   wrap(async (req, res) => {
@@ -93,80 +97,86 @@ learningRouter.post(
       })
       .parse(req.body);
     const me = studentId(req);
+    // Identical starts that overlap (double tap, retry while the first is still preparing)
+    // share one set instead of creating two sessions and generating questions twice.
+    const key = [me, body.examId, body.topicId || "", body.difficulty || "", body.count || 5, body.retryOf || ""].join("|");
+    const data = await singleFlight(startingPractice, key, () => startPractice(me, body));
+    res.status(201).json({ data });
+  }),
+);
 
-    if (body.retryOf) {
-      const original = await PracticeSession.findOne({ id: body.retryOf, studentId: me }).lean();
-      if (!original) throw new HttpError(404, "Practice session not found", "NOT_FOUND");
-      const wrong = original.answers.filter((answer) => !answer.correct).map((answer) => answer.questionId);
-      if (!wrong.length) throw new HttpError(400, "No wrong answers to retry in this set.", "NOTHING_TO_RETRY");
-      const rows = await Question.find({ id: { $in: wrong }, ...visibleToStudent(me) }).lean();
-      const byId = new Map(rows.map((row) => [row.id, row]));
-      const questions = wrong.map((id) => byId.get(id)).filter(Boolean) as typeof rows;
-      const session = await PracticeSession.create({
-        id: nid(),
-        studentId: me,
-        examId: original.examId,
-        topicId: original.topicId,
-        difficulty: original.difficulty,
-        kind: "retry",
-        retryOf: original.id,
-        questionIds: questions.map((question) => question.id),
-      });
-      return res.status(201).json({
-        data: { id: session.id, status: session.status, kind: "retry", topicId: session.topicId, difficulty: session.difficulty, generated: false, repeated: 0, progress: null, questions: questions.map((question) => visibleQuestion(question)) },
-      });
-    }
-
-    // Levels open topic by topic: Easy always, Medium after Easy is passed, Hard after Medium.
-    const progress = await topicProgress(me, body.examId);
-    // Without a topic or level, quick practice is Easy (open everywhere), so no level is skipped.
-    let difficulty = body.difficulty || (body.topicId ? undefined : "easy");
-    let topicIds: string[] | undefined;
-    if (body.topicId) {
-      const topic = progress.get(body.topicId) || NO_PROGRESS;
-      difficulty ||= topic.current;
-      if (!topic.levels[difficulty].unlocked) throw new HttpError(403, unlockHint(difficulty), "LEVEL_LOCKED");
-    } else if (difficulty && difficulty !== "easy") {
-      const level = difficulty;
-      const topics = await Topic.find({ examId: body.examId, status: "published" }).select("id").lean();
-      topicIds = topics.map((topic) => topic.id).filter((id) => (progress.get(id) || NO_PROGRESS).levels[level].unlocked);
-      if (!topicIds.length) {
-        throw new HttpError(403, `${LEVEL_NAMES[level]} opens topic by topic. ${unlockHint(level)}`, "LEVEL_LOCKED");
-      }
-    }
-
-    // Starting a new set closes any unfinished one; its unanswered questions become free again.
-    await PracticeSession.updateMany({ studentId: me, examId: body.examId, status: "active" }, { $set: { status: "abandoned", completedAt: new Date() } });
-    const count = body.count || 5;
-    let prepared;
-    try {
-      prepared = await ensurePracticeQuestions({ studentId: me, examId: body.examId, topicId: body.topicId, topicIds, difficulty, count });
-    } catch (error) {
-      friendlyPracticeError(error);
-    }
+async function startPractice(
+  me: string,
+  body: { examId: string; topicId?: string; difficulty?: PracticeLevel; count?: number; retryOf?: string },
+) {
+  if (body.retryOf) {
+    const original = await PracticeSession.findOne({ id: body.retryOf, studentId: me }).lean();
+    if (!original) throw new HttpError(404, "Practice session not found", "NOT_FOUND");
+    const wrong = original.answers.filter((answer) => !answer.correct).map((answer) => answer.questionId);
+    if (!wrong.length) throw new HttpError(400, "No wrong answers to retry in this set.", "NOTHING_TO_RETRY");
+    const rows = await Question.find({ id: { $in: wrong }, ...visibleToStudent(me) }).lean();
+    const byId = new Map(rows.map((row) => [row.id, row]));
+    const questions = wrong.map((id) => byId.get(id)).filter(Boolean) as typeof rows;
     const session = await PracticeSession.create({
       id: nid(),
       studentId: me,
-      examId: body.examId,
-      topicId: body.topicId || "",
-      difficulty: difficulty || "",
-      questionIds: prepared.questions.map((question) => question.id),
+      examId: original.examId,
+      topicId: original.topicId,
+      difficulty: original.difficulty,
+      kind: "retry",
+      retryOf: original.id,
+      questionIds: questions.map((question) => question.id),
     });
-    res.status(201).json({
-      data: {
-        id: session.id,
-        status: session.status,
-        kind: "practice",
-        topicId: session.topicId,
-        difficulty: session.difficulty,
-        generated: prepared.generatedLive > 0,
-        repeated: prepared.repeated,
-        progress: body.topicId ? progress.get(body.topicId) || NO_PROGRESS : null,
-        questions: prepared.questions.map((question) => visibleQuestion(question)),
-      },
-    });
-  }),
-);
+    return { id: session.id, status: session.status, kind: "retry", topicId: session.topicId, difficulty: session.difficulty, generated: false, repeated: 0, progress: null, questions: questions.map((question) => visibleQuestion(question)) };
+  }
+
+  // Levels open topic by topic: Easy always, Medium after Easy is passed, Hard after Medium.
+  const progress = await topicProgress(me, body.examId);
+  // Without a topic or level, quick practice is Easy (open everywhere), so no level is skipped.
+  let difficulty = body.difficulty || (body.topicId ? undefined : "easy");
+  let topicIds: string[] | undefined;
+  if (body.topicId) {
+    const topic = progress.get(body.topicId) || NO_PROGRESS;
+    difficulty ||= topic.current;
+    if (!topic.levels[difficulty].unlocked) throw new HttpError(403, unlockHint(difficulty), "LEVEL_LOCKED");
+  } else if (difficulty && difficulty !== "easy") {
+    const level = difficulty;
+    const topics = await Topic.find({ examId: body.examId, status: "published" }).select("id").lean();
+    topicIds = topics.map((topic) => topic.id).filter((id) => (progress.get(id) || NO_PROGRESS).levels[level].unlocked);
+    if (!topicIds.length) {
+      throw new HttpError(403, `${LEVEL_NAMES[level]} opens topic by topic. ${unlockHint(level)}`, "LEVEL_LOCKED");
+    }
+  }
+
+  // Starting a new set closes any unfinished one; its unanswered questions become free again.
+  await PracticeSession.updateMany({ studentId: me, examId: body.examId, status: "active" }, { $set: { status: "abandoned", completedAt: new Date() } });
+  const count = body.count || 5;
+  let prepared;
+  try {
+    prepared = await ensurePracticeQuestions({ studentId: me, examId: body.examId, topicId: body.topicId, topicIds, difficulty, count });
+  } catch (error) {
+    friendlyPracticeError(error);
+  }
+  const session = await PracticeSession.create({
+    id: nid(),
+    studentId: me,
+    examId: body.examId,
+    topicId: body.topicId || "",
+    difficulty: difficulty || "",
+    questionIds: prepared.questions.map((question) => question.id),
+  });
+  return {
+    id: session.id,
+    status: session.status,
+    kind: "practice",
+    topicId: session.topicId,
+    difficulty: session.difficulty,
+    generated: prepared.generatedLive > 0,
+    repeated: prepared.repeated,
+    progress: body.topicId ? progress.get(body.topicId) || NO_PROGRESS : null,
+    questions: prepared.questions.map((question) => visibleQuestion(question)),
+  };
+}
 
 /** The unfinished set to offer as "Continue practice", if any. */
 learningRouter.get(
