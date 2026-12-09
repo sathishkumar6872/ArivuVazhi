@@ -97,6 +97,8 @@ class _PhoneFrame extends StatelessWidget {
   }
 }
 
+const _sessionEndedNotice = 'Your session ended. Please sign in again to continue.';
+
 class Root extends StatefulWidget {
   const Root({super.key});
 
@@ -111,16 +113,29 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
   /// Set when this build could not be activated (message shown with a Retry button).
   String activationError = '';
 
+  /// Shown on the sign-in screen after the server ended the session.
+  String signInNotice = '';
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     updateRequired.addListener(_onUpdateRequired);
+    sessionExpired.addListener(_onSessionExpired);
     _restore();
   }
 
   void _onUpdateRequired() {
     if (mounted) setState(() {});
+  }
+
+  /// The session could not be renewed: go back to sign-in instead of showing errors on every screen.
+  void _onSessionExpired() {
+    if (!mounted || user == null) return;
+    setState(() {
+      user = null;
+      signInNotice = _sessionEndedNotice;
+    });
   }
 
   Future<void> _restore() async {
@@ -139,7 +154,10 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
           syncOfflineQueue().catchError((_) => null);
         } on ApiError catch (error) {
           // Sign out only when the server refused the session, not when the network failed.
-          if (!error.offline && (error.status == 401 || error.status == 403)) await storageClearSession();
+          if (!error.offline && (error.status == 401 || error.status == 403)) {
+            await storageClearSession();
+            signInNotice = _sessionEndedNotice;
+          }
         } catch (_) {}
       }
     } finally {
@@ -158,6 +176,7 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
   @override
   void dispose() {
     updateRequired.removeListener(_onUpdateRequired);
+    sessionExpired.removeListener(_onSessionExpired);
     WidgetsBinding.instance.removeObserver(this);
     super.dispose();
   }
@@ -169,7 +188,10 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
 
   void _setUser(Student? next) {
     if (!mounted) return;
-    setState(() => user = next);
+    setState(() {
+      user = next;
+      if (next != null) signInNotice = '';
+    });
     if (next != null) context.app.setLanguage(next.appLanguage);
   }
 
@@ -190,7 +212,7 @@ class _RootState extends State<Root> with WidgetsBindingObserver {
     } else if (!ready) {
       page = const SplashScreen();
     } else if (current == null) {
-      page = AuthFlow(onDone: _setUser);
+      page = AuthFlow(onDone: _setUser, notice: signInNotice);
     } else if (!current.onboardingComplete) {
       page = OnboardingScreen(user: current, onDone: _setUser);
     } else {

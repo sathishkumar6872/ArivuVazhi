@@ -1,9 +1,10 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:student/core/api.dart';
 import 'package:student/core/app_state.dart';
 import 'package:student/core/nav.dart';
+import 'package:student/screens/auth_screens.dart';
 import 'package:student/screens/home_screens.dart';
-import 'package:student/screens/learn_screens.dart';
 import 'package:student/screens/tutor_screens.dart';
 import 'package:student/widgets/ui.dart';
 
@@ -112,6 +113,30 @@ void main() {
       }
       // Tamil / Tanglish learners see that they can ask in their own way.
       expect(tutorSuggestions.any((row) => row.$4.contains('Tanglish')), isTrue);
+    });
+  });
+
+  group('Session renewal', () {
+    test('only a server refusal ends the session; network or server errors keep it', () {
+      expect(refreshOutcomeFor(200), RefreshOutcome.renewed);
+      expect(refreshOutcomeFor(401), RefreshOutcome.refused);
+      expect(refreshOutcomeFor(null), RefreshOutcome.failed, reason: 'no connection');
+      expect(refreshOutcomeFor(500), RefreshOutcome.failed);
+      expect(refreshOutcomeFor(503), RefreshOutcome.failed);
+      expect(refreshOutcomeFor(426), RefreshOutcome.failed, reason: 'update required is handled by its own screen');
+    });
+
+    testWidgets('after the session ends, sign-in opens on Login with a calm note', (tester) async {
+      tester.view.physicalSize = const Size(412, 915);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(AppScope(
+        state: AppState(),
+        child: MaterialApp(home: Scaffold(body: AuthFlow(onDone: (_) {}, notice: 'Your session ended. Please sign in again to continue.'))),
+      ));
+      await tester.pump();
+      expect(find.text('Login to ArivuVazhi'), findsOneWidget);
+      expect(find.text('Your session ended. Please sign in again to continue.'), findsOneWidget);
     });
   });
 

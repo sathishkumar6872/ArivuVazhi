@@ -324,31 +324,47 @@ Future<void> _checkReleaseResponse(int status, dynamic payload) async {
 
 // ---------------------------------------------------------------- session
 
-Future<bool>? _refreshInFlight;
+/// Result of trying to renew the session with the refresh token.
+enum RefreshOutcome { renewed, refused, failed }
+
+/// Bumped when the server refuses this session and it cannot be renewed (signed out
+/// elsewhere, too many devices, or 30 days unused). The app then returns to sign-in.
+final ValueNotifier<int> sessionExpired = ValueNotifier(0);
+
+/// Only a server "no" (401, or no refresh token saved) ends the session; a network
+/// problem or server error keeps it, so a weak connection never signs the student out.
+RefreshOutcome refreshOutcomeFor(int? status) {
+  if (status == null) return RefreshOutcome.failed;
+  if (status >= 200 && status < 300) return RefreshOutcome.renewed;
+  return status == 401 ? RefreshOutcome.refused : RefreshOutcome.failed;
+}
+
+Future<RefreshOutcome>? _refreshInFlight;
 
 /// Single-flight: concurrent 401s share one refresh so the rotating token is only used once.
-Future<bool> _refreshSession() {
+Future<RefreshOutcome> _refreshSession() {
   _refreshInFlight ??= () async {
     try {
       final refresh = await storageGet(_refreshKey);
-      if (refresh == null || refresh.isEmpty) return false;
+      if (refresh == null || refresh.isEmpty) return RefreshOutcome.refused;
       final response = await http.post(
         Uri.parse('$apiBase/auth/refresh'),
         headers: {'Content-Type': 'application/json', ...await _installationHeader()},
         body: jsonEncode({'refreshToken': refresh}),
       );
-      if (response.statusCode < 200 || response.statusCode >= 300) {
+      final outcome = refreshOutcomeFor(response.statusCode);
+      if (outcome != RefreshOutcome.renewed) {
         try {
           await _checkReleaseResponse(response.statusCode, jsonDecode(response.body));
         } catch (_) {}
-        return false;
+        return outcome;
       }
       final data = (jsonDecode(response.body) as Map)['data'] as Map;
       await storageSet(_accessKey, '${data['accessToken']}');
       await storageSet(_refreshKey, '${data['refreshToken']}');
-      return true;
+      return RefreshOutcome.renewed;
     } catch (_) {
-      return false;
+      return refreshOutcomeFor(null);
     }
   }()
       .whenComplete(() => _refreshInFlight = null);
@@ -392,8 +408,13 @@ Future<dynamic> api(String path, {String method = 'GET', Object? body, bool retr
     if (queued != null) return queued;
     throw ApiError('No connection. Check your network and try again.', offline: true);
   }
-  if (response.statusCode == 401 && retry && !path.startsWith('/auth/')) {
-    if (await _refreshSession()) return api(path, method: method, body: body, retry: false);
+  if (response.statusCode == 401 && retry && !path.startsWith('/auth/') && token != null && token.isNotEmpty) {
+    final outcome = await _refreshSession();
+    if (outcome == RefreshOutcome.renewed) return api(path, method: method, body: body, retry: false);
+    if (outcome == RefreshOutcome.refused) {
+      await storageClearSession();
+      sessionExpired.value++;
+    }
   }
   dynamic payload;
   try {

@@ -148,8 +148,11 @@ class ActivationFailedScreen extends StatelessWidget {
 enum _AuthMode { welcome, login, register, forgot, verify }
 
 class AuthFlow extends StatefulWidget {
-  const AuthFlow({super.key, required this.onDone});
+  const AuthFlow({super.key, required this.onDone, this.notice = ''});
   final ValueChanged<Student> onDone;
+
+  /// Why the student is here again (e.g. the session ended); opens straight on Login.
+  final String notice;
 
   @override
   State<AuthFlow> createState() => _AuthFlowState();
@@ -170,6 +173,7 @@ class _AuthFlowState extends State<AuthFlow> with SafeState {
   @override
   void initState() {
     super.initState();
+    if (widget.notice.isNotEmpty) mode = _AuthMode.login;
     storageGet('av_m_remember_email').then((value) {
       if (value != null && value.isNotEmpty) safe(() => email = value);
     });
@@ -350,6 +354,7 @@ class _AuthFlowState extends State<AuthFlow> with SafeState {
           padding: const EdgeInsets.only(top: 6, bottom: 18),
           child: tx('Welcome back. Continue your preparation.', color: palette.muted, align: TextAlign.center),
         ),
+        if (error.isEmpty && widget.notice.isNotEmpty) AppBanner(tone: BannerTone.info, message: widget.notice),
         if (error.isNotEmpty) AppBanner(message: error),
         Field(
           label: 'Email',
