@@ -7,9 +7,13 @@ import { assertAiBudgetAvailable, estimateAiInr } from "./ai-budget.js";
 import { AiUsage, AppConfig, Exam, PracticeSession, Question, QuestionSeen, Subject, Topic, User } from "./models.js";
 import { stemKey } from "./governance.js";
 import { getOpenAiSettings } from "./openai-settings.js";
-import { knownLevel, planBankTopUp, type BankSlot } from "./practice-speed.js";
+import { batchSizes, knownLevel, planBankTopUp, type BankSlot } from "./practice-speed.js";
 
 const AI_TIMEOUT_MS = 55_000;
+/** Live practice (a student is waiting) writes questions in parallel batches of this size. */
+export const LIVE_BATCH_SIZE = 4;
+/** Reasoning effort for writing practice questions (ChatGPT provider). */
+export const GENERATION_EFFORT = (process.env.QUESTION_GENERATION_EFFORT || "low") as "minimal" | "low" | "medium" | "high";
 
 async function withTimeout<T>(promise: Promise<T>, label: string): Promise<T> {
   let timer: ReturnType<typeof setTimeout> | undefined;
@@ -65,13 +69,19 @@ async function resolveProvider(): Promise<"chatgpt" | "gemini" | "openai" | "loc
   return provider;
 }
 
-async function completeRaw(system: string, user: string, provider: "chatgpt" | "gemini" | "openai" | "local") {
+async function completeRaw(
+  system: string,
+  user: string,
+  provider: "chatgpt" | "gemini" | "openai" | "local",
+  reasoningEffort?: "minimal" | "low" | "medium" | "high",
+) {
   if (provider === "chatgpt") {
     const openai = await getOpenAiSettings();
-    const result = await completeChatGptResponse({
-      model: openai.model || "gpt-5-mini",
-      instructions: system,
-      input: [{ role: "user", content: user }],
+    const request = { model: openai.model || "gpt-5-mini", instructions: system, input: [{ role: "user" as const, content: user }] };
+    const result = await completeChatGptResponse({ ...request, reasoningEffort }).catch((error) => {
+      // A model chosen in Admin may not take this effort setting: retry once with its default.
+      if (reasoningEffort && /reasoning|unsupported/i.test(error instanceof Error ? error.message : "")) return completeChatGptResponse(request);
+      throw error;
     });
     return result.text || "";
   }
@@ -131,7 +141,7 @@ const DIFFICULTY_RUBRIC: Record<"easy" | "medium" | "hard", string> = {
   hard: "multi-step reasoning or statement-based items (e.g. \"Which of the statements are correct? 1, 2, 3\" with answers like \"1 and 3 only\"), less-known specifics, or match-the-following; distractors are close and need careful elimination.",
 };
 
-export async function generateMcqBundle(input: {
+type McqRequest = {
   examName: string;
   examCode: string;
   authority: string;
@@ -142,14 +152,35 @@ export async function generateMcqBundle(input: {
   count: number;
   /** Stems the student has already seen; the model is asked not to repeat them. */
   avoidStems?: string[];
-}): Promise<{ questions: GeneratedMcq[]; provider: string }> {
+  /**
+   * While a student waits: write in parallel batches of at most this many questions.
+   * Smaller batches finish sooner (7 at once ≈ 17–30 s, 4 at once ≈ 10–21 s).
+   */
+  batchSize?: number;
+};
+
+export async function generateMcqBundle(input: McqRequest): Promise<{ questions: GeneratedMcq[]; provider: string }> {
   await assertAiBudgetAvailable("practice generation");
   if (process.env.AI_FAKE_QUESTIONS === "1" && !config.isProd) return fakeBundle(input);
   const provider = await resolveProvider();
   if (provider === "local") {
     throw new HttpError(503, "Enable ChatGPT or Gemini in AI providers to generate practice questions.", "AI_UNAVAILABLE");
   }
-  const count = Math.min(25, Math.max(1, input.count));
+  const sizes = batchSizes(Math.min(25, Math.max(1, input.count)), input.batchSize);
+  if (sizes.length === 1) return { questions: await writeMcqs(input, provider, sizes[0]), provider };
+  // One batch failing (timeout, bad JSON) must not throw away the others.
+  const results = await Promise.allSettled(sizes.map((size, index) => writeMcqs(input, provider, size, { index, total: sizes.length })));
+  const questions = results.flatMap((result) => (result.status === "fulfilled" ? result.value : []));
+  if (!questions.length) throw (results.find((result) => result.status === "rejected") as PromiseRejectedResult).reason;
+  return { questions, provider };
+}
+
+async function writeMcqs(
+  input: McqRequest,
+  provider: "chatgpt" | "gemini" | "openai",
+  count: number,
+  part?: { index: number; total: number },
+): Promise<GeneratedMcq[]> {
   const levelLine = DIFFICULTY_RUBRIC[input.difficulty];
   const languageLine =
     input.language === "ta"
@@ -167,7 +198,12 @@ ${languageLine}`;
 Subject: ${input.subjectName}
 Topic: ${input.topicName}
 Difficulty: ${input.difficulty} — ${levelLine}
-Count: ${count}
+Count: ${count}${
+  part
+    ? `
+This is batch ${part.index + 1} of ${part.total}, written at the same time as the others. To avoid overlap, take your facts from part ${part.index + 1} of ${part.total} of this topic (split the topic's syllabus into ${part.total} roughly equal parts in their usual order).`
+    : ""
+}
 ${
   input.avoidStems?.length
     ? `\nThe student has already practised these. Do NOT repeat or lightly reword them; ask about different facts:\n${input.avoidStems
@@ -179,9 +215,10 @@ ${
 JSON shape:
 {"questions":[{"stem":"...","options":[{"key":"A","text":"..."},{"key":"B","text":"..."},{"key":"C","text":"..."},{"key":"D","text":"..."}],"correctKey":"A","explanation":"...","difficulty":"${input.difficulty}"}]}`;
 
-  const raw = await withTimeout(completeRaw(system, user, provider), "Question generation");
-  const questions = usableQuestions(extractJson(raw), count);
-  return { questions, provider };
+  // Writing questions needs little deliberation (a separate AI pass checks every answer);
+  // the model's default thinking made Hard sets run past the time limit.
+  const raw = await withTimeout(completeRaw(system, user, provider, GENERATION_EFFORT), "Question generation");
+  return usableQuestions(extractJson(raw), count);
 }
 
 /**
@@ -372,6 +409,8 @@ export async function generateForStudent(input: {
   source?: "student_ai" | "daily_mock";
   /** Wait for the AI answer check (background jobs) instead of running it after returning. */
   reviewInline?: boolean;
+  /** A student is waiting: write in parallel batches of this size (see generateMcqBundle). */
+  batchSize?: number;
 }) {
   const label = (item: { name: string; nameEn?: string | null; nameTa?: string | null }) =>
     input.language === "ta" ? item.nameTa || item.name : item.nameEn || item.name;
@@ -385,6 +424,7 @@ export async function generateForStudent(input: {
       difficulty: input.difficulty,
       count: input.count,
       avoidStems: input.avoidStems,
+      batchSize: input.batchSize,
   });
   const keyed = generated.map((item) => ({ item, key: stemKey(item.stem) }));
   const clashes = await Question.find({ examId: input.exam.id, stemKey: { $in: keyed.map((row) => row.key) } })
@@ -447,8 +487,9 @@ export const BANK_TARGET = 10;
 const BANK_BATCH = 8;
 
 /**
- * Nightly: fill thin Easy and Medium slots of the shared practice bank, so a student's first set
- * in a topic comes from the bank (well under a second) instead of waiting ~20 s on live AI.
+ * Nightly: fill thin Easy, Medium and Hard slots of the shared practice bank, so a student's first
+ * set in a topic comes from the bank (well under a second) instead of waiting on live AI (Hard
+ * questions take the longest to write, so a Hard set without a bank was the slowest of all).
  * Only exams and languages of active students; at most `limit` AI generations per run.
  * New questions go through the same AI answer check; only the ones that pass are published.
  */
@@ -467,7 +508,7 @@ export async function topUpPracticeBank(input: { examIds: string[]; languages: M
     ]);
     const have = new Map(counts.map((row) => [`${row._id.t}|${row._id.d}|${row._id.l}`, row.n]));
     for (const topic of topics) {
-      for (const difficulty of ["easy", "medium"] as const) {
+      for (const difficulty of ["easy", "medium", "hard"] as const) {
         for (const language of input.languages.get(exam.id) || new Set<"en" | "ta">(["en"])) {
           slots.push({ examId: exam.id, topicId: topic.id, difficulty, language, ready: have.get(`${topic.id}|${difficulty}|${language}`) || 0 });
         }
@@ -491,6 +532,8 @@ export async function topUpPracticeBank(input: { examIds: string[]; languages: M
         avoidStems: existing.map((row) => row.stem),
         feature: "practice_bank",
         reviewInline: true,
+        // Eight Hard questions in one call can run past the time limit; two batches of four do not.
+        batchSize: slot.difficulty === "hard" ? LIVE_BATCH_SIZE : undefined,
       });
       generated += docs.length;
       published += await Question.countDocuments({ id: { $in: docs.map((doc) => doc.id) }, status: "published" });
@@ -550,6 +593,8 @@ function prefetchPractice(input: {
         count: Math.min(25, input.count * 2 - ready + 2),
         avoidStems: await stemsFor(seen, 30),
         feature: "practice_prefetch",
+        // Up to 12 questions: in one call a Hard prefetch ran past the time limit and prepared nothing.
+        batchSize: LIVE_BATCH_SIZE,
       });
     } catch (error) {
       console.warn(`Practice prefetch failed: ${error instanceof Error ? error.message : "unknown"}`);
@@ -630,6 +675,7 @@ export async function ensurePracticeQuestions(input: {
         count: count - picked.length + 2,
         avoidStems: await stemsFor(seenLists.flat(), 30),
         feature: "practice_generate",
+        batchSize: LIVE_BATCH_SIZE,
       });
       generatedLive = docs.length;
       take(docs);

@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test from "node:test";
-import { knownLevel, planBankTopUp, singleFlight, type BankSlot } from "./practice-speed.js";
+import { batchSizes, knownLevel, planBankTopUp, singleFlight, type BankSlot } from "./practice-speed.js";
 
 const wait = (ms: number) => new Promise((resolve) => setTimeout(resolve, ms));
 
@@ -86,4 +86,21 @@ test("knownLevel: a Tamil or odd difficulty label is ignored instead of rejectin
   assert.equal(knownLevel("எளிது"), undefined);
   assert.equal(knownLevel(3), undefined);
   assert.equal(knownLevel(undefined), undefined);
+});
+
+test("planBankTopUp: empty Hard slots are planned too, after equally thin Easy and Medium ones", () => {
+  const slot = (difficulty: BankSlot["difficulty"], ready: number): BankSlot => ({ examId: "e", topicId: "t", difficulty, language: "ta", ready });
+  const plan = planBankTopUp([slot("hard", 0), slot("medium", 0), slot("easy", 3), slot("easy", 0)], 10, 10);
+  assert.deepEqual(plan.map((row) => `${row.difficulty}:${row.ready}`), ["easy:0", "medium:0", "hard:0", "easy:3"]);
+});
+
+test("batchSizes: live questions are split into near-equal parallel batches of at most the size", () => {
+  assert.deepEqual(batchSizes(7, 4), [4, 3]);
+  assert.deepEqual(batchSizes(5, 4), [3, 2]);
+  assert.deepEqual(batchSizes(4, 4), [4]);
+  assert.deepEqual(batchSizes(12, 4), [4, 4, 4]);
+  assert.deepEqual(batchSizes(9, 4), [3, 3, 3]);
+  assert.deepEqual(batchSizes(8), [8], "no size: one call (nightly jobs)");
+  assert.deepEqual(batchSizes(0, 4), []);
+  for (const count of [1, 6, 7, 11, 20]) assert.equal(batchSizes(count, 4).reduce((sum, n) => sum + n, 0), count);
 });

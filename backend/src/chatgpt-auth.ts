@@ -827,6 +827,8 @@ type ChatGptRequest = {
   input: ChatGptResponseInput;
   /** Optional Responses API tools (e.g. web_search) for fresher current-affairs answers. */
   tools?: Array<Record<string, unknown>>;
+  /** How long a reasoning model may think; unset keeps the model's default. */
+  reasoningEffort?: "minimal" | "low" | "medium" | "high";
 };
 
 /** Account key → time until which it is tried last (it recently hit a plan/rate limit). */
@@ -878,6 +880,7 @@ async function callChatGptResponses(token: string, input: ChatGptRequest): Promi
       ...(input.instructions ? { instructions: input.instructions } : {}),
       input: input.input,
       ...(input.tools?.length ? { tools: input.tools } : {}),
+      ...(input.reasoningEffort ? { reasoning: { effort: input.reasoningEffort } } : {}),
       store: false,
       stream: true,
     }),
