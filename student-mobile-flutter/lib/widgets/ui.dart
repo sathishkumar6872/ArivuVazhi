@@ -2402,20 +2402,7 @@ class Wordmark extends StatelessWidget {
       return Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          Container(
-            width: 56,
-            height: 56,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              color: light ? const Color(0x29FFFFFF) : palette.greenSoft,
-              borderRadius: BorderRadius.circular(16),
-            ),
-            child: Icon(
-              Icons.menu_book,
-              size: 28,
-              color: light ? Colors.white : palette.green,
-            ),
-          ),
+          const BrandEmblem(size: 72, radius: 20),
           gap(8),
           word,
         ],
@@ -2424,23 +2411,31 @@ class Wordmark extends StatelessWidget {
     return Row(
       mainAxisSize: MainAxisSize.min,
       children: [
-        Container(
-          width: 32,
-          height: 32,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: light ? const Color(0x2EFFFFFF) : palette.green,
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: Icon(
-            Icons.menu_book,
-            size: 16,
-            color: light ? Colors.white : palette.greenInk,
-          ),
-        ),
+        const BrandEmblem(size: 32, radius: 9),
         gap(8),
         word,
       ],
+    );
+  }
+}
+
+/// The ArivuVazhi emblem (sun, mountain path, open book and pen) on its navy tile, as in the app icon.
+class BrandEmblem extends StatelessWidget {
+  const BrandEmblem({super.key, required this.size, required this.radius});
+  final double size;
+  final double radius;
+
+  static const asset = 'assets/brand/logo-emblem.png';
+
+  @override
+  Widget build(BuildContext context) {
+    return Semantics(
+      label: 'ArivuVazhi logo',
+      image: true,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(radius),
+        child: Image.asset(asset, width: size, height: size, fit: BoxFit.cover, filterQuality: FilterQuality.medium),
+      ),
     );
   }
 }

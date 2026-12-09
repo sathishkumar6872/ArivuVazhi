@@ -1,3 +1,4 @@
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:student/core/api.dart';
@@ -137,6 +138,16 @@ void main() {
       await tester.pump();
       expect(find.text('Login to ArivuVazhi'), findsOneWidget);
       expect(find.text('Your session ended. Please sign in again to continue.'), findsOneWidget);
+    });
+  });
+
+  group('Brand', () {
+    testWidgets('the wordmark shows the ArivuVazhi emblem, and the image is bundled', (tester) async {
+      await pumpOnPhone(tester, const Column(children: [Wordmark(centered: true), Wordmark()]));
+      expect(find.byType(BrandEmblem), findsNWidgets(2));
+      expect(find.bySemanticsLabel('ArivuVazhi logo'), findsNWidgets(2));
+      final bytes = await tester.runAsync(() => rootBundle.load(BrandEmblem.asset));
+      expect(bytes!.lengthInBytes, greaterThan(1000));
     });
   });
 
