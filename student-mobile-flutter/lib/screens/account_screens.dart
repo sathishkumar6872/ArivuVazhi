@@ -8,7 +8,6 @@ import '../core/app_state.dart';
 import '../core/nav.dart';
 import '../widgets/glass.dart';
 import '../widgets/ui.dart';
-import 'auth_screens.dart' show ExamPicker;
 
 class ProfileScreen extends StatefulWidget {
   const ProfileScreen({super.key, required this.user, required this.go, required this.logout});
@@ -20,8 +19,36 @@ class ProfileScreen extends StatefulWidget {
   State<ProfileScreen> createState() => _ProfileScreenState();
 }
 
-class _ProfileScreenState extends State<ProfileScreen> {
+/// Parts of the profile that make it complete, with the nudge shown while each is missing.
+/// Returns (percent done, first missing nudge or '').
+(int, String) profileCompletion(Student user) {
+  final checks = [
+    (user.firstName.trim().isNotEmpty, 'Add your name'),
+    (user.primaryExamId.isNotEmpty, 'Pick the exam you are preparing for'),
+    (user.phone.trim().isNotEmpty, 'Add your mobile number'),
+    (user.education.isNotEmpty, 'Add your education'),
+  ];
+  final done = checks.where((check) => check.$1).length;
+  final missing = checks.where((check) => !check.$1).map((check) => check.$2);
+  return ((done * 100 / checks.length).round(), missing.isEmpty ? '' : missing.first);
+}
+
+class _ProfileScreenState extends State<ProfileScreen> with SafeState {
   final ScrollController scroll = ScrollController(); // the header band scrolls with the page
+  String examName = '';
+  Map<String, dynamic>? stats;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ProfileScreen old) {
+    super.didUpdateWidget(old);
+    if (old.user.primaryExamId != widget.user.primaryExamId) _loadExam();
+  }
 
   @override
   void dispose() {
@@ -29,26 +56,47 @@ class _ProfileScreenState extends State<ProfileScreen> {
     super.dispose();
   }
 
+  // Both are extras on this page: if they fail the page still works, so errors stay quiet.
+  void _load() {
+    _loadExam();
+    api('/analytics').then((value) => safe(() => stats = asMap(value))).catchError((_) {});
+  }
+
+  void _loadExam() {
+    final id = widget.user.primaryExamId;
+    if (id.isEmpty) {
+      safe(() => examName = '');
+      return;
+    }
+    api('/exams').then((items) {
+      final exam = asList(items).cast<dynamic>().firstWhere((item) => str(item['id']) == id, orElse: () => null);
+      safe(() => examName = exam == null ? '' : str(exam['name']));
+    }).catchError((_) {});
+  }
+
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
     final user = widget.user;
     final go = widget.go;
+    final s = stats;
+    final attempted = s == null ? null : numOf(s['attempted']).toInt();
+    final accuracy = s == null ? null : numOf(s['accuracy']).toInt();
+    final streak = s == null ? user.streak : numOf(s['streak'] ?? user.streak).toInt();
+    final (percent, nudge) = profileCompletion(user);
     final quick = [
-      ('Analytics', Icons.bar_chart_rounded, Accent.orange, 'analytics'),
-      ('Notes', Icons.description, Accent.green, 'notes'),
-      ('Bookmarks', Icons.bookmark, Accent.orange, 'bookmarks'),
-      ('Achievements', Icons.emoji_events, Accent.purple, 'achievements'),
+      ('Analytics', attempted != null && attempted > 0 ? '$accuracy% accuracy' : 'See your progress', Icons.bar_chart_rounded, Accent.blue, 'analytics'),
+      ('Notes', 'Your saved notes', Icons.description, Accent.green, 'notes'),
+      ('Bookmarks', 'Saved questions', Icons.bookmark, Accent.orange, 'bookmarks'),
+      ('Achievements', 'Your milestones', Icons.emoji_events, Accent.purple, 'achievements'),
     ];
-    // Notifications open from the bell on Home (their on/off switch is in Settings), so they are not listed here twice.
+    // Edit profile opens from the pencil on the card above; notifications from the bell on Home.
     final rows = [
-      ('Edit profile', Icons.person_outline, 'editProfile'),
-      ('Settings', Icons.settings_outlined, 'settings'),
-      ('AI learning memory', Icons.auto_awesome_outlined, 'aiMemory'),
-      ('Help and support', Icons.help_outline, 'support'),
+      ('Settings', 'Theme, notifications, privacy', Icons.settings_outlined, 'settings'),
+      ('AI learning memory', 'What the AI Tutor remembers about you', Icons.auto_awesome_outlined, 'aiMemory'),
+      ('Help and support', 'Questions, feedback and app problems', Icons.help_outline, 'support'),
     ];
-    final appTamil = user.appLanguage == 'ta';
-    final examTamil = user.language == 'ta';
+    String lang(String code) => code == 'ta' ? 'தமிழ்' : 'English';
     final top = MediaQuery.of(context).padding.top;
     final screen = AppScreen(controller: scroll, children: [
       Padding(
@@ -61,76 +109,108 @@ class _ProfileScreenState extends State<ProfileScreen> {
       ),
       HeroCard(
         art: HeroArt.profile,
-        margin: const EdgeInsets.only(bottom: 18),
-        padding: const EdgeInsets.fromLTRB(16, 18, 14, 18),
-        child: Row(children: [
-          Container(
-            width: 76,
-            height: 76,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(
-              shape: BoxShape.circle,
-              gradient: const LinearGradient(
-                begin: Alignment.topLeft,
-                end: Alignment.bottomRight,
-                colors: [Color(0xFFF2F8FF), Color(0xFFBFDCFF)],
+        margin: const EdgeInsets.only(bottom: 14),
+        padding: const EdgeInsets.fromLTRB(16, 16, 14, 14),
+        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+            Container(
+              width: 64,
+              height: 64,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                shape: BoxShape.circle,
+                gradient: const LinearGradient(
+                  begin: Alignment.topLeft,
+                  end: Alignment.bottomRight,
+                  colors: [Color(0xFFF2F8FF), Color(0xFFBFDCFF)],
+                ),
+                border: Border.all(color: Colors.white, width: 3),
+                boxShadow: const [BoxShadow(color: Color(0x5519BFFF), blurRadius: 16, spreadRadius: -2)],
               ),
-              border: Border.all(color: Colors.white, width: 3),
-              boxShadow: const [BoxShadow(color: Color(0x5519BFFF), blurRadius: 16, spreadRadius: -2)],
+              child: tx(user.firstName.trim().isNotEmpty ? user.firstName.trim().characters.first.toUpperCase() : 'A',
+                  color: const Color(0xFF102A56), size: 26, weight: w800),
             ),
-            child: tx(user.firstName.isNotEmpty ? user.firstName[0].toUpperCase() : 'A',
-                color: const Color(0xFF102A56), size: 30, weight: w800),
-          ),
-          gap(14),
-          Container(width: 1, height: 84, color: const Color(0x407DB4FF)),
-          gap(14),
-          Expanded(
-            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-              Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Expanded(
-                  child: tx('${user.firstName} ${user.lastName}'.trim(), color: Colors.white, size: 19, weight: w800, lines: 2),
-                ),
-                gap(6),
-                Tap(
-                  label: context.t('Edit profile'),
-                  onTap: () => go(AppRoute('editProfile')),
-                  child: Container(
-                    padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 7),
-                    decoration: BoxDecoration(
-                      color: const Color(0xF2DCEBFF),
-                      borderRadius: BorderRadius.circular(99),
-                      border: Border.all(color: const Color(0x99FFFFFF)),
-                    ),
-                    child: Row(mainAxisSize: MainAxisSize.min, children: [
-                      const Icon(Icons.edit_outlined, size: 15, color: Color(0xFF123B78)),
-                      gap(4),
-                      tx(context.t('Edit Profile'), color: const Color(0xFF123B78), size: 12.5, weight: w800),
-                    ]),
-                  ),
-                ),
+            gap(14),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                tx('${user.firstName} ${user.lastName}'.trim(), color: Colors.white, size: 19, weight: w800, lines: 2),
+                gap(2),
+                tx(user.email, color: const Color(0xFFDCEBFF), size: 13, lines: 1),
               ]),
-              gap(4),
-              tx(user.email, color: const Color(0xFFDCEBFF), size: 13, lines: 1),
-              gap(6),
-              tx(
-                '${appTamil ? context.t('Tamil') : context.t('English')} · Exam ${examTamil ? context.t('Tamil') : context.t('English')}',
-                color: const Color(0xFF3FD0FF),
-                size: 13,
-                weight: w700,
+            ),
+            gap(6),
+            Tap(
+              label: context.t('Edit profile'),
+              onTap: () => go(AppRoute('editProfile')),
+              child: Container(
+                width: 40,
+                height: 40,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  color: const Color(0xF2DCEBFF),
+                  shape: BoxShape.circle,
+                  border: Border.all(color: const Color(0x99FFFFFF)),
+                ),
+                child: const Icon(Icons.edit_outlined, size: 19, color: Color(0xFF123B78)),
               ),
-            ]),
-          ),
+            ),
+          ]),
+          gap(12),
+          Wrap(spacing: 6, runSpacing: 6, children: [
+            if (user.primaryExamId.isEmpty)
+              _HeroChip(icon: Icons.flag_outlined, label: 'Pick your exam', onTap: () => go(AppRoute('editProfile')))
+            else if (examName.isNotEmpty)
+              _HeroChip(icon: Icons.school_outlined, label: examName),
+            _HeroChip(icon: Icons.translate, label: 'App: ${lang(user.appLanguage)}'),
+            _HeroChip(icon: Icons.quiz_outlined, label: 'Questions: ${lang(user.language)}'),
+          ]),
+          gap(14),
+          Container(height: 1, color: const Color(0x337DB4FF)),
+          gap(12),
+          Row(children: [
+            _HeroStat(value: '$streak', label: streak == 1 ? 'Day streak' : 'Days streak', icon: Icons.local_fire_department),
+            _HeroStat(value: attempted == null ? '–' : '$attempted', label: 'Questions done', icon: Icons.task_alt),
+            _HeroStat(
+              value: attempted == null || attempted == 0 ? '–' : '$accuracy%',
+              label: 'Accuracy',
+              icon: Icons.track_changes,
+            ),
+          ]),
         ]),
       ),
+      if (percent < 100)
+        AppCard(
+          marginBottom: 14,
+          onPress: () => go(AppRoute('editProfile')),
+          child: Row(children: [
+            Container(
+              width: 40,
+              height: 40,
+              decoration: BoxDecoration(color: palette.greenSoft, borderRadius: BorderRadius.circular(12)),
+              child: Icon(Icons.person_add_alt_1_outlined, size: 21, color: palette.dark ? palette.ink : palette.primary),
+            ),
+            gap(12),
+            Expanded(
+              child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                Row(children: [
+                  Expanded(child: tx('Profile $percent% complete', color: palette.ink, weight: w800)),
+                  Icon(Icons.chevron_right, size: 22, color: palette.muted),
+                ]),
+                tx('$nudge. It helps your AI Tutor guide you better.', color: palette.muted, size: 12.5),
+                ProgressBar(value: percent),
+              ]),
+            ),
+          ]),
+        ),
       Padding(
         padding: const EdgeInsets.only(bottom: 10),
         child: tx('Quick access', color: palette.primary, size: 19, weight: w800),
       ),
       Padding(
         padding: const EdgeInsets.only(bottom: 14),
-        child: GridRows(columns: 4, spacing: 8, runSpacing: 10, children: [
-          for (final (label, icon, accent, route) in quick)
-            IconTile(icon: icon, accent: accent, label: context.t(label), compact: true, onPress: () => go(AppRoute(route))),
+        child: GridRows(columns: 2, spacing: 10, runSpacing: 10, children: [
+          for (final (label, detail, icon, accent, route) in quick)
+            _QuickTile(label: context.t(label), detail: detail, icon: icon, accent: accent, onTap: () => go(AppRoute(route))),
         ]),
       ),
       AppCard(
@@ -140,20 +220,25 @@ class _ProfileScreenState extends State<ProfileScreen> {
           for (var i = 0; i < rows.length; i++)
             Tap(
               label: rows[i].$1,
-              onTap: () => go(AppRoute(rows[i].$3)),
+              onTap: () => go(AppRoute(rows[i].$4)),
               child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
+                padding: const EdgeInsets.symmetric(vertical: 11),
                 decoration: BoxDecoration(border: i > 0 ? Border(top: BorderSide(color: palette.line)) : null),
                 child: Row(children: [
                   Container(
                     width: 40,
                     height: 40,
                     decoration: BoxDecoration(color: palette.greenSoft, borderRadius: BorderRadius.circular(12)),
-                    child: Icon(rows[i].$2, size: 21, color: palette.dark ? palette.ink : palette.primary),
+                    child: Icon(rows[i].$3, size: 21, color: palette.dark ? palette.ink : palette.primary),
                   ),
                   gap(14),
-                  Expanded(child: tx(context.t(rows[i].$1), color: palette.ink, weight: w700)),
-                  Icon(Icons.chevron_right, size: 22, color: palette.ink),
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      tx(context.t(rows[i].$1), color: palette.ink, weight: w700),
+                      tx(rows[i].$2, color: palette.muted, size: 12.5, lines: 1),
+                    ]),
+                  ),
+                  Icon(Icons.chevron_right, size: 22, color: palette.muted),
                 ]),
               ),
             ),
@@ -204,39 +289,122 @@ class _ProfileScreenState extends State<ProfileScreen> {
   }
 }
 
-class _LanguagePick extends StatelessWidget {
-  const _LanguagePick({required this.value, required this.onChange});
+/// Small glass chip on the profile card (exam goal, languages).
+class _HeroChip extends StatelessWidget {
+  const _HeroChip({required this.icon, required this.label, this.onTap});
+  final IconData icon;
+  final String label;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final chip = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+      decoration: BoxDecoration(
+        color: const Color(0x2EFFFFFF),
+        borderRadius: BorderRadius.circular(99),
+        border: Border.all(color: const Color(0x4DFFFFFF)),
+      ),
+      child: Row(mainAxisSize: MainAxisSize.min, children: [
+        Icon(icon, size: 14, color: const Color(0xFF8FE3FF)),
+        gap(5),
+        Flexible(child: tx(label, color: Colors.white, size: 12, weight: w700, lines: 1)),
+        if (onTap != null) ...[gap(2), const Icon(Icons.chevron_right, size: 14, color: Colors.white)],
+      ]),
+    );
+    return onTap == null ? chip : Tap(label: label, onTap: onTap, child: chip);
+  }
+}
+
+/// One number on the profile card: streak, questions done, accuracy.
+class _HeroStat extends StatelessWidget {
+  const _HeroStat({required this.value, required this.label, required this.icon});
   final String value;
-  final ValueChanged<String> onChange;
+  final String label;
+  final IconData icon;
+
+  @override
+  Widget build(BuildContext context) {
+    return Expanded(
+      child: Column(children: [
+        Row(mainAxisSize: MainAxisSize.min, children: [
+          Icon(icon, size: 16, color: const Color(0xFF8FE3FF)),
+          gap(4),
+          tx(value, color: Colors.white, size: 18, weight: w800),
+        ]),
+        gap(2),
+        tx(label, color: const Color(0xFFDCEBFF), size: 11.5, lines: 1),
+      ]),
+    );
+  }
+}
+
+/// Wide quick-access tile: tinted icon, name and a short line under it.
+class _QuickTile extends StatelessWidget {
+  const _QuickTile({required this.label, required this.detail, required this.icon, required this.accent, required this.onTap});
+  final String label;
+  final String detail;
+  final IconData icon;
+  final Accent accent;
+  final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 8),
-      padding: const EdgeInsets.all(4),
-      decoration: BoxDecoration(color: palette.greenSoft, borderRadius: BorderRadius.circular(14)),
-      child: Row(children: [
-        for (final option in const ['ta', 'en'])
-          Expanded(
-            child: Tap(
-              label: option == 'ta' ? context.t('Tamil') : context.t('English'),
-              onTap: () => onChange(option),
-              child: Container(
-                padding: const EdgeInsets.symmetric(vertical: 10),
-                alignment: Alignment.center,
-                decoration: BoxDecoration(
-                  color: value == option ? palette.primary : Colors.transparent,
-                  borderRadius: BorderRadius.circular(10),
-                ),
-                child: tx(option == 'ta' ? context.t('Tamil') : context.t('English'),
-                    color: value == option ? palette.greenInk : palette.muted, weight: w800, size: 13),
-              ),
-            ),
+    final color = accents[accent]!;
+    return Tap(
+      label: label,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.all(12),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(18),
+          gradient: LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: palette.dark
+                ? [Color.alphaBlend(color.withAlpha(0x40), palette.inset), Color.alphaBlend(color.withAlpha(0x14), palette.inset)]
+                : [Color.alphaBlend(color.withAlpha(0x1F), const Color(0xCCFFFFFF)), Color.alphaBlend(color.withAlpha(0x0A), const Color(0x8CFFFFFF))],
           ),
-      ]),
+          border: Border.all(color: color.withAlpha(palette.dark ? 0x59 : 0x1F)),
+        ),
+        child: Row(children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(shape: BoxShape.circle, color: color.withAlpha(palette.dark ? 0x38 : 0x1F)),
+            child: Icon(icon, size: 21, color: palette.dark ? Color.lerp(color, Colors.white, 0.22) : color),
+          ),
+          gap(10),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              tx(label, color: palette.ink, size: 14, weight: w700, lines: 1),
+              tx(detail, color: palette.muted, size: 11.5, lines: 1),
+            ]),
+          ),
+        ]),
+      ),
     );
   }
+}
+
+/// Mobile number check for the profile: empty is fine; otherwise 10 to 13 digits (an optional
+/// leading + and spaces or dashes are allowed). Returns the problem, or null when it is fine.
+String? phoneProblem(String value) {
+  final text = value.trim();
+  if (text.isEmpty) return null;
+  if (!RegExp(r'^\+?[0-9 \-]+$').hasMatch(text)) return 'Use digits only, like 98765 43210.';
+  final digits = text.replaceAll(RegExp(r'[^0-9]'), '').length;
+  return digits < 10 || digits > 13 ? 'Enter a 10-digit mobile number.' : null;
+}
+
+/// A four-digit year between 1950 and next year. Returns the problem, or null when it is fine.
+String? yearProblem(String value, {bool required = true}) {
+  final text = value.trim();
+  if (text.isEmpty) return required ? 'Enter the year.' : null;
+  final year = int.tryParse(text);
+  final next = DateTime.now().year + 1;
+  return year == null || text.length != 4 || year < 1950 || year > next ? 'Enter a year like 2022.' : null;
 }
 
 class EditProfileScreen extends StatefulWidget {
@@ -249,255 +417,495 @@ class EditProfileScreen extends StatefulWidget {
   State<EditProfileScreen> createState() => _EditProfileScreenState();
 }
 
+/// Each part of the profile updates on its own: tap a row, change it in a small sheet, save.
+/// Languages and the exam goal save as soon as they are picked. No long form, no Save at the bottom.
 class _EditProfileScreenState extends State<EditProfileScreen> with SafeState {
-  late String firstName = widget.user.firstName;
-  late String lastName = widget.user.lastName;
-  late String phone = widget.user.phone;
-  late String appLanguage = widget.user.appLanguage;
-  late String examLanguage = widget.user.language.isEmpty ? 'en' : widget.user.language;
-  late List<Map<String, String>> education = widget.user.education.isNotEmpty
-      ? widget.user.education.map((row) => {'level': str(row['level']), 'institution': str(row['institution']), 'year': str(row['year'])}).toList()
-      : [_emptyEdu()];
-  late List<Map<String, String>> experience = widget.user.examHistory.isNotEmpty
-      ? widget.user.examHistory.map((row) => {'examName': str(row['examName']), 'year': str(row['year']), 'result': str(row['result'])}).toList()
-      : [_emptyExp()];
-  List<dynamic> exams = [];
-  late String examId = widget.user.primaryExamId;
-  bool examOpen = false;
-  bool saving = false;
-  String error = '';
-  String message = '';
-  // Bumped when a row is removed so the remaining rows rebuild with fresh inputs.
-  int _rowsVersion = 0;
+  List<dynamic>? exams;
+  String examsError = '';
 
-  static Map<String, String> _emptyEdu() => {'level': '', 'institution': '', 'year': ''};
-  static Map<String, String> _emptyExp() => {'examName': '', 'year': '', 'result': ''};
+  /// Section that just saved (shows a short "Saved" tick) and section saving right now.
+  String saved = '';
+  String busy = '';
+  String error = '';
+  Timer? _savedTimer;
 
   @override
   void initState() {
     super.initState();
-    api('/exams').then((items) {
-      safe(() {
-        exams = asList(items);
-        if (examId.isEmpty && exams.isNotEmpty) examId = str(exams.first['id']);
-      });
-    }).catchError((err) => safe(() => error = errorText(err)));
+    _loadExams();
   }
 
-  Future<void> save() async {
-    if (firstName.trim().isEmpty) return setState(() => error = 'Enter your first name.');
-    final educationPayload = education
-        .map((row) => {'level': row['level']!.trim(), 'institution': row['institution']!.trim(), 'year': row['year']!.trim()})
-        .where((row) => row['level']!.isNotEmpty && row['institution']!.isNotEmpty && row['year']!.isNotEmpty)
-        .toList();
-    final partialEdu = education.any((row) {
-      final any = row.values.any((v) => v.isNotEmpty);
-      final all = row.values.every((v) => v.trim().isNotEmpty);
-      return any && !all;
-    });
-    if (partialEdu) return setState(() => error = 'Complete each education row (level, institution, year) or clear it.');
-    final experiencePayload = experience
-        .map((row) => {
-              'examName': row['examName']!.trim(),
-              'year': row['year']!.trim(),
-              'result': row['result']!.trim().isEmpty ? 'attempted' : row['result']!.trim(),
-            })
-        .where((row) => row['examName']!.isNotEmpty)
-        .toList();
-    final partialExp = experience.any((row) => (row['year']!.isNotEmpty || row['result']!.isNotEmpty) && row['examName']!.trim().isEmpty);
-    if (partialExp) return setState(() => error = 'Each experience row needs an exam name, or clear the row.');
+  @override
+  void dispose() {
+    _savedTimer?.cancel();
+    super.dispose();
+  }
 
+  void _loadExams() {
+    setState(() => examsError = '');
+    api('/exams').then((items) => safe(() => exams = asList(items))).catchError((err) => safe(() => examsError = errorText(err)));
+  }
+
+  /// Runs one update; returns a message when it failed (null when saved).
+  Future<String?> _save(String section, Future<dynamic> Function() request) async {
     setState(() {
-      saving = true;
+      busy = section;
       error = '';
-      message = '';
     });
     try {
-      final prefs = widget.user.preferences;
-      var next = Student.fromJson(await api('/profile', method: 'PATCH', body: {
-        'firstName': firstName.trim(),
-        'lastName': lastName.trim(),
-        'phone': phone.trim(),
-        'language': examLanguage,
-        'education': educationPayload,
-        'examHistory': experiencePayload,
-        'preferences': {
-          'carryForward': prefs['carryForward'] ?? true,
-          'notifications': prefs['notifications'] ?? true,
-          'appLanguage': appLanguage,
-        },
-      }));
-      if (examId.isNotEmpty && examId != widget.user.primaryExamId) {
-        next = Student.fromJson(await api('/exams/$examId/select', method: 'POST', body: {'primary': true}));
-      }
-      widget.onUser(next);
-      safe(() => message = 'Profile saved');
+      widget.onUser(Student.fromJson(await request()));
+      _savedTimer?.cancel();
+      safe(() => saved = section);
+      _savedTimer = Timer(const Duration(seconds: 2), () => safe(() => saved = ''));
+      return null;
     } catch (err) {
-      safe(() => error = errorText(err, 'Could not save profile'));
+      return errorText(err, 'Could not save. Try again.');
     } finally {
-      safe(() => saving = false);
+      safe(() => busy = '');
     }
   }
 
-  Widget _rowBox(BuildContext context, int index, int count, VoidCallback onRemove, List<Widget> fields) {
-    final palette = context.palette;
-    return Container(
-      margin: const EdgeInsets.only(bottom: 10),
-      padding: const EdgeInsets.all(12),
-      decoration: BoxDecoration(color: palette.inset, borderRadius: BorderRadius.circular(14), border: Border.all(color: palette.line)),
-      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-        Padding(
-          padding: const EdgeInsets.only(bottom: 4),
-          child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-            tx('#${index + 1}', color: palette.muted, weight: w700),
-            if (count > 1)
-              IconBtn(label: context.t('Remove'), icon: Icons.delete_outline, tone: Tone.danger, onPress: onRemove)
-            else
-              const SizedBox(height: 40),
-          ]),
-        ),
-        ...fields,
-      ]),
+  /// Instant changes (language, exam goal): a failure is shown on the page.
+  Future<void> _saveNow(String section, Future<dynamic> Function() request) async {
+    final problem = await _save(section, request);
+    if (problem != null) safe(() => error = problem);
+  }
+
+  Future<dynamic> _patch(Map<String, dynamic> body) => api('/profile', method: 'PATCH', body: body);
+
+  List<Map<String, String>> get _education => widget.user.education
+      .map((row) => {'level': str(row['level']), 'institution': str(row['institution']), 'year': str(row['year'])})
+      .toList();
+
+  List<Map<String, String>> get _attempts => widget.user.examHistory
+      .map((row) => {'examName': str(row['examName']), 'year': str(row['year']), 'result': str(row['result'])})
+      .toList();
+
+  // ------------------------------------------------------------------ sheets
+
+  void _editName() {
+    final user = widget.user;
+    _openForm(
+      title: 'Your name',
+      fields: const [
+        _FormField('firstName', 'First name', icon: Icons.person_outline),
+        _FormField('lastName', 'Last name'),
+      ],
+      initial: {'firstName': user.firstName, 'lastName': user.lastName},
+      onSave: (v) async {
+        if (v['firstName']!.trim().isEmpty) return 'Enter your first name.';
+        return _save('personal', () => _patch({'firstName': v['firstName']!.trim(), 'lastName': v['lastName']!.trim()}));
+      },
     );
   }
 
-  Widget _sectionHeader(BuildContext context, String title, String addLabel, VoidCallback onAdd) {
-    final palette = context.palette;
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 8),
-      child: Row(mainAxisAlignment: MainAxisAlignment.spaceBetween, children: [
-        tx(context.t(title), color: palette.primary, weight: w800),
-        IconBtn(label: context.t(addLabel), icon: Icons.add, onPress: onAdd),
-      ]),
+  void _editPhone() {
+    _openForm(
+      title: 'Mobile number',
+      fields: const [_FormField('phone', 'Mobile number', icon: Icons.call_outlined, keyboard: FieldKeyboard.phone, placeholder: '98765 43210')],
+      initial: {'phone': widget.user.phone},
+      onSave: (v) async {
+        final problem = phoneProblem(v['phone']!);
+        if (problem != null) return problem;
+        return _save('personal', () => _patch({'phone': v['phone']!.trim()}));
+      },
     );
   }
+
+  void _editEducation([int? index]) {
+    final rows = _education;
+    _openForm(
+      title: index == null ? 'Add education' : 'Education',
+      fields: const [
+        _FormField('level', 'Course', placeholder: 'B.A., B.Sc., Diploma, 12th…'),
+        _FormField('institution', 'School / college'),
+        _FormField('year', 'Year completed', keyboard: FieldKeyboard.number, placeholder: '2022'),
+      ],
+      initial: index == null ? const {'level': '', 'institution': '', 'year': ''} : rows[index],
+      onSave: (v) async {
+        final row = {for (final entry in v.entries) entry.key: entry.value.trim()};
+        if (row['level']!.isEmpty || row['institution']!.isEmpty) return 'Enter the course and the school or college.';
+        final problem = yearProblem(row['year']!);
+        if (problem != null) return problem;
+        final next = [...rows];
+        index == null ? next.add(row) : next[index] = row;
+        return _save('education', () => _patch({'education': next}));
+      },
+      onRemove: index == null ? null : () => _save('education', () => _patch({'education': [...rows]..removeAt(index)})),
+    );
+  }
+
+  void _editAttempt([int? index]) {
+    final rows = _attempts;
+    _openForm(
+      title: index == null ? 'Add a previous attempt' : 'Previous attempt',
+      fields: const [
+        _FormField('examName', 'Exam', placeholder: 'TNPSC Group IV'),
+        _FormField('year', 'Year', keyboard: FieldKeyboard.number, placeholder: '2024'),
+        _FormField('result', 'Result', placeholder: 'Attempted, cleared prelims…'),
+      ],
+      initial: index == null ? const {'examName': '', 'year': '', 'result': ''} : rows[index],
+      onSave: (v) async {
+        final row = {for (final entry in v.entries) entry.key: entry.value.trim()};
+        if (row['examName']!.isEmpty) return 'Enter the exam name.';
+        final problem = yearProblem(row['year']!, required: false);
+        if (problem != null) return problem;
+        if (row['result']!.isEmpty) row['result'] = 'attempted';
+        final next = [...rows];
+        index == null ? next.add(row) : next[index] = row;
+        return _save('attempts', () => _patch({'examHistory': next}));
+      },
+      onRemove: index == null ? null : () => _save('attempts', () => _patch({'examHistory': [...rows]..removeAt(index)})),
+    );
+  }
+
+  void _openForm({
+    required String title,
+    required List<_FormField> fields,
+    required Map<String, String> initial,
+    required Future<String?> Function(Map<String, String> values) onSave,
+    Future<String?> Function()? onRemove,
+  }) {
+    unawaited(showSheet(
+      context,
+      title: context.t(title),
+      builder: (sheetContext) => _FormSheet(fields: fields, initial: initial, onSave: onSave, onRemove: onRemove),
+    ));
+  }
+
+  void _pickExam() {
+    final list = exams ?? const [];
+    unawaited(showSheet(
+      context,
+      title: context.t('Exam goal'),
+      builder: (sheetContext) {
+        final palette = context.palette;
+        return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+          tx('Practice, mocks and your study plan follow this exam.', color: palette.muted, size: 13),
+          gap(10),
+          for (final exam in list)
+            Builder(builder: (_) {
+              final id = str(exam['id']);
+              final current = id == widget.user.primaryExamId;
+              return AppCard(
+                marginBottom: 8,
+                color: current ? palette.greenSoft : null,
+                borderColor: current ? palette.green : null,
+                onPress: () {
+                  Navigator.of(sheetContext).pop();
+                  if (!current) unawaited(_saveNow('exam', () => api('/exams/$id/select', method: 'POST', body: {'primary': true})));
+                },
+                child: Row(children: [
+                  Expanded(
+                    child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                      tx(str(exam['name']), color: palette.ink, weight: w700),
+                      if (str(exam['authority']).isNotEmpty) tx(str(exam['authority']), color: palette.muted, size: 12),
+                    ]),
+                  ),
+                  if (current) Icon(Icons.check_circle, size: 22, color: palette.green),
+                ]),
+              );
+            }),
+        ]);
+      },
+    ));
+  }
+
+  // ------------------------------------------------------------------ page
 
   @override
   Widget build(BuildContext context) {
     final palette = context.palette;
-    final selected = exams.cast<dynamic>().firstWhere((item) => str(item['id']) == examId, orElse: () => null);
+    final user = widget.user;
+    final prefs = user.preferences;
+    final name = '${user.firstName} ${user.lastName}'.trim();
+    final exam = (exams ?? const []).cast<dynamic>().firstWhere((item) => str(item['id']) == user.primaryExamId, orElse: () => null);
+    final education = _education;
+    final attempts = _attempts;
+
     return AppScreen(children: [
-      Header(title: context.t('Edit profile'), subtitle: 'Update your student details', onBack: widget.back),
+      Header(title: context.t('Edit profile'), subtitle: 'Tap any detail to change it', onBack: widget.back),
       if (error.isNotEmpty) AppBanner(message: error),
-      if (message.isNotEmpty) AppBanner(tone: BannerTone.success, message: message),
-      Padding(
-        padding: const EdgeInsets.only(bottom: 18),
-        child: Column(children: [
+      AppCard(
+        marginBottom: 14,
+        child: Row(children: [
           Container(
-            width: 84,
-            height: 84,
+            width: 58,
+            height: 58,
             alignment: Alignment.center,
             decoration: BoxDecoration(color: palette.mint, shape: BoxShape.circle),
-            child: tx(firstName.isNotEmpty ? firstName[0] : 'A', color: palette.primary, size: 32, weight: w800),
+            child: tx(user.firstName.isNotEmpty ? user.firstName.characters.first.toUpperCase() : 'A',
+                color: palette.primary, size: 24, weight: w800),
           ),
-          gap(10),
-          tx(widget.user.email, color: palette.ink, weight: w700),
-          gap(2),
-          tx('Email cannot be changed in this release', color: palette.muted, size: 12, align: TextAlign.center),
-        ]),
-      ),
-      AppCard(
-        marginBottom: 12,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          Padding(padding: const EdgeInsets.only(bottom: 12), child: tx(context.t('Personal'), color: palette.primary, weight: w800)),
-          Field(label: 'First name', value: firstName, onChanged: (v) => setState(() => firstName = v), icon: Icons.person_outline),
-          Field(label: 'Last name', value: lastName, onChanged: (v) => setState(() => lastName = v)),
-          Field(
-            label: 'Phone',
-            value: phone,
-            onChanged: (v) => setState(() => phone = v),
-            keyboard: FieldKeyboard.number,
-            icon: Icons.call_outlined,
+          gap(14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              tx(name.isEmpty ? 'Student' : name, color: palette.ink, size: 17, weight: w800, lines: 1),
+              gap(2),
+              tx(user.email, color: palette.muted, size: 13, lines: 1),
+              gap(2),
+              tx('Email cannot be changed', color: palette.muted, size: 11.5),
+            ]),
           ),
         ]),
       ),
-      AppCard(
-        marginBottom: 12,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          tx(context.t('App language'), color: palette.primary, weight: w800),
-          gap(4),
-          tx('Menus, tabs and labels in the app.', color: palette.muted, size: 13),
-          gap(8),
-          _LanguagePick(value: appLanguage, onChange: (v) => setState(() => appLanguage = v)),
-          tx(context.t('Exam language'), color: palette.primary, weight: w800),
-          gap(4),
-          tx('Practice, mock and syllabus questions this language-la generate aagum. Tutor follows whatever you type.',
-              color: palette.muted, size: 13),
-          gap(8),
-          _LanguagePick(value: examLanguage, onChange: (v) => setState(() => examLanguage = v)),
-        ]),
+      _Section(
+        title: context.t('Personal'),
+        saved: saved == 'personal',
+        children: [
+          _DetailRow(icon: Icons.person_outline, label: 'Name', value: name, empty: 'Add your name', onTap: _editName),
+          _DetailRow(icon: Icons.call_outlined, label: 'Mobile number', value: user.phone, empty: 'Add mobile number', onTap: _editPhone, divider: true),
+        ],
       ),
-      AppCard(
-        marginBottom: 12,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Padding(padding: const EdgeInsets.only(bottom: 8), child: tx(context.t('Exam goal'), color: palette.primary, weight: w800)),
-          ExamPicker(
-            exams: exams,
-            examId: examId,
-            open: examOpen,
-            onToggle: () => setState(() => examOpen = !examOpen),
-            onPick: (id) => setState(() {
-              examId = id;
-              examOpen = false;
-            }),
-            selectedName: selected == null ? null : str(selected['name']),
-            fieldColor: palette.inset,
-            showAuthority: true,
+      _Section(
+        title: context.t('Exam goal'),
+        saved: saved == 'exam',
+        children: [
+          _DetailRow(
+            icon: Icons.school_outlined,
+            label: 'Preparing for',
+            value: exam == null ? '' : str(exam['name']),
+            empty: exams == null && examsError.isEmpty ? 'Loading…' : 'Choose your exam',
+            busy: busy == 'exam',
+            onTap: exams == null ? (examsError.isNotEmpty ? _loadExams : null) : _pickExam,
           ),
-        ]),
+          if (examsError.isNotEmpty) Padding(padding: const EdgeInsets.only(bottom: 10), child: tx(examsError, color: palette.danger, size: 12.5)),
+        ],
       ),
-      AppCard(
-        marginBottom: 12,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _sectionHeader(context, 'Education', 'Add education', () => setState(() => education = [...education, _emptyEdu()])),
-          for (var i = 0; i < education.length; i++)
-            KeyedSubtree(
-              key: ValueKey('edu-$_rowsVersion-$i'),
-              child: _rowBox(context, i, education.length, () => setState(() {
-                education = [...education]..removeAt(i);
-                _rowsVersion++;
-              }), [
-                Field(
-                  label: 'Level',
-                  value: education[i]['level']!,
-                  onChanged: (v) => setState(() => education[i]['level'] = v),
-                  placeholder: 'Degree, diploma...',
-                ),
-                Field(label: 'Institution', value: education[i]['institution']!, onChanged: (v) => setState(() => education[i]['institution'] = v)),
-                Field(label: 'Year', value: education[i]['year']!, onChanged: (v) => setState(() => education[i]['year'] = v), placeholder: '2024'),
-              ]),
-            ),
-        ]),
-      ),
-      AppCard(
-        marginBottom: 12,
-        child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-          _sectionHeader(context, 'Experience', 'Add experience', () => setState(() => experience = [...experience, _emptyExp()])),
+      _Section(
+        title: context.t('Languages'),
+        saved: saved == 'language',
+        children: [
           Padding(
-            padding: const EdgeInsets.only(bottom: 8),
-            child: tx('Previous exam attempts. Leave empty if this is your first attempt.', color: palette.muted, size: 13),
+            padding: const EdgeInsets.only(top: 4),
+            child: tx('App language: menus and labels', color: palette.muted, size: 13, weight: w600),
           ),
-          for (var i = 0; i < experience.length; i++)
-            KeyedSubtree(
-              key: ValueKey('exp-$_rowsVersion-$i'),
-              child: _rowBox(context, i, experience.length, () => setState(() {
-                experience = [...experience]..removeAt(i);
-                _rowsVersion++;
-              }), [
-                Field(label: 'Exam name', value: experience[i]['examName']!, onChanged: (v) => setState(() => experience[i]['examName'] = v)),
-                Field(label: 'Year', value: experience[i]['year']!, onChanged: (v) => setState(() => experience[i]['year'] = v)),
-                Field(
-                  label: 'Result',
-                  value: experience[i]['result']!,
-                  onChanged: (v) => setState(() => experience[i]['result'] = v),
-                  placeholder: 'Attempted, qualified...',
-                ),
-              ]),
+          Segment(
+            options: const ['ta', 'en'],
+            labels: const {'ta': 'தமிழ்', 'en': 'English'},
+            value: user.appLanguage,
+            onChange: (v) => unawaited(_saveNow('language', () => _patch({
+                  'preferences': {
+                    'carryForward': prefs['carryForward'] ?? true,
+                    'notifications': prefs['notifications'] ?? true,
+                    'appLanguage': v,
+                  },
+                }))),
+          ),
+          tx('Question language: practice and mock tests', color: palette.muted, size: 13, weight: w600),
+          Segment(
+            options: const ['ta', 'en'],
+            labels: const {'ta': 'தமிழ்', 'en': 'English'},
+            value: user.language.isEmpty ? 'en' : user.language,
+            onChange: (v) => unawaited(_saveNow('language', () => _patch({'language': v}))),
+          ),
+          gap(4),
+        ],
+      ),
+      _Section(
+        title: context.t('Education'),
+        saved: saved == 'education',
+        children: [
+          for (var i = 0; i < education.length; i++)
+            _DetailRow(
+              icon: Icons.menu_book_outlined,
+              label: education[i]['level']!,
+              value: [education[i]['institution']!, education[i]['year']!].where((part) => part.isNotEmpty).join(' · '),
+              onTap: () => _editEducation(i),
+              divider: i > 0,
             ),
+          _AddRow(label: 'Add education', divider: education.isNotEmpty, onTap: () => _editEducation()),
+        ],
+      ),
+      _Section(
+        title: context.t('Previous attempts'),
+        saved: saved == 'attempts',
+        hint: attempts.isEmpty ? 'First attempt? Leave this empty.' : null,
+        children: [
+          for (var i = 0; i < attempts.length; i++)
+            _DetailRow(
+              icon: Icons.emoji_events_outlined,
+              label: attempts[i]['examName']!,
+              value: [attempts[i]['year']!, _resultLabel(attempts[i]['result']!)].where((part) => part.isNotEmpty).join(' · '),
+              onTap: () => _editAttempt(i),
+              divider: i > 0,
+            ),
+          _AddRow(label: 'Add a previous attempt', divider: attempts.isNotEmpty, onTap: () => _editAttempt()),
+        ],
+      ),
+    ]);
+  }
+}
+
+String _resultLabel(String result) => result.isEmpty ? '' : '${result[0].toUpperCase()}${result.substring(1)}';
+
+/// A titled card; a green "Saved" tick shows briefly after a change in it.
+class _Section extends StatelessWidget {
+  const _Section({required this.title, required this.children, this.saved = false, this.hint});
+  final String title;
+  final List<Widget> children;
+  final bool saved;
+  final String? hint;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return AppCard(
+      marginBottom: 12,
+      padding: const EdgeInsets.fromLTRB(14, 12, 14, 4),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+        Row(children: [
+          Expanded(child: tx(title, color: palette.primary, weight: w800)),
+          AnimatedOpacity(
+            opacity: saved ? 1 : 0,
+            duration: const Duration(milliseconds: 200),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(Icons.check_circle, size: 16, color: palette.good),
+              gap(4),
+              tx('Saved', color: palette.good, size: 12.5, weight: w700),
+            ]),
+          ),
+        ]),
+        if (hint != null) Padding(padding: const EdgeInsets.only(top: 2), child: tx(hint!, color: palette.muted, size: 12.5)),
+        gap(4),
+        ...children,
+      ]),
+    );
+  }
+}
+
+/// One detail: icon, label, current value (or a prompt to add it) and an edit pencil.
+class _DetailRow extends StatelessWidget {
+  const _DetailRow({
+    required this.icon,
+    required this.label,
+    required this.value,
+    required this.onTap,
+    this.empty = '',
+    this.divider = false,
+    this.busy = false,
+  });
+  final IconData icon;
+  final String label;
+  final String value;
+  final String empty;
+  final VoidCallback? onTap;
+  final bool divider;
+  final bool busy;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final hasValue = value.trim().isNotEmpty;
+    return Tap(
+      label: '$label${hasValue ? ', $value' : ''}. Edit',
+      onTap: busy ? null : onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 10),
+        decoration: BoxDecoration(border: divider ? Border(top: BorderSide(color: palette.line)) : null),
+        child: Row(children: [
+          Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(color: palette.greenSoft, borderRadius: BorderRadius.circular(12)),
+            child: Icon(icon, size: 19, color: palette.dark ? palette.ink : palette.primary),
+          ),
+          gap(12),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              tx(label, color: palette.muted, size: 12.5, weight: w600, lines: 1),
+              gap(1),
+              tx(hasValue ? value : empty, color: hasValue ? palette.ink : palette.green, weight: w700, lines: 2),
+            ]),
+          ),
+          gap(8),
+          busy
+              ? SizedBox(width: 18, height: 18, child: CircularProgressIndicator(strokeWidth: 2, color: palette.green))
+              : Icon(Icons.edit_outlined, size: 19, color: palette.muted),
         ]),
       ),
-      AppButton(label: context.t('Save changes'), icon: Icons.check, loading: saving, onPress: save),
-      AppButton(label: context.t('Cancel'), tone: Tone.ghost, icon: Icons.close, onPress: widget.back),
+    );
+  }
+}
+
+class _AddRow extends StatelessWidget {
+  const _AddRow({required this.label, required this.onTap, this.divider = false});
+  final String label;
+  final VoidCallback onTap;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Tap(
+      label: label,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 12),
+        decoration: BoxDecoration(border: divider ? Border(top: BorderSide(color: palette.line)) : null),
+        child: Row(children: [
+          Icon(Icons.add_circle_outline, size: 20, color: palette.green),
+          gap(8),
+          Expanded(child: tx(context.t(label), color: palette.green, weight: w700)),
+        ]),
+      ),
+    );
+  }
+}
+
+class _FormField {
+  const _FormField(this.key, this.label, {this.icon, this.keyboard = FieldKeyboard.text, this.placeholder});
+  final String key;
+  final String label;
+  final IconData? icon;
+  final FieldKeyboard keyboard;
+  final String? placeholder;
+}
+
+/// The small form inside a sheet: its own Save (and Remove for an existing entry). Closes when saved;
+/// a problem stays in the sheet, right above the button, where the student is looking.
+class _FormSheet extends StatefulWidget {
+  const _FormSheet({required this.fields, required this.initial, required this.onSave, this.onRemove});
+  final List<_FormField> fields;
+  final Map<String, String> initial;
+  final Future<String?> Function(Map<String, String> values) onSave;
+  final Future<String?> Function()? onRemove;
+
+  @override
+  State<_FormSheet> createState() => _FormSheetState();
+}
+
+class _FormSheetState extends State<_FormSheet> with SafeState {
+  late final Map<String, String> values = {for (final field in widget.fields) field.key: widget.initial[field.key] ?? ''};
+  String problem = '';
+
+  Future<void> _run(Future<String?> Function() action) async {
+    setState(() => problem = '');
+    final result = await action();
+    if (!mounted) return;
+    if (result == null) {
+      Navigator.of(context).pop();
+    } else {
+      setState(() => problem = result);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      for (final field in widget.fields)
+        Field(
+          label: field.label,
+          value: values[field.key]!,
+          icon: field.icon,
+          keyboard: field.keyboard,
+          placeholder: field.placeholder,
+          onChanged: (v) => setState(() => values[field.key] = v),
+        ),
+      if (problem.isNotEmpty) AppBanner(message: problem),
+      AppButton(label: context.t('Save'), icon: Icons.check, onPress: () => _run(() => widget.onSave(values))),
+      if (widget.onRemove != null)
+        AppButton(label: context.t('Remove'), icon: Icons.delete_outline, tone: Tone.ghost, onPress: () => _run(widget.onRemove!)),
     ]);
   }
 }
@@ -948,7 +1356,7 @@ class _SupportScreenState extends State<SupportScreen> with SafeState {
       Padding(padding: const EdgeInsets.only(bottom: 8), child: tx('App feedback', color: palette.primary, weight: w800)),
       Padding(
         padding: const EdgeInsets.only(bottom: 8),
-        child: tx('App update, new feature ideas, bugs — ithu product improve panna use aagum.', color: palette.muted, size: 13),
+        child: tx('Share ideas, app problems or anything else. Every message helps us make ArivuVazhi better.', color: palette.muted, size: 13),
       ),
       Padding(
         padding: const EdgeInsets.only(bottom: 8),

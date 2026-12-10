@@ -4,6 +4,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:student/core/api.dart';
 import 'package:student/core/app_state.dart';
 import 'package:student/core/nav.dart';
+import 'package:student/screens/account_screens.dart';
 import 'package:student/screens/auth_screens.dart';
 import 'package:student/screens/home_screens.dart';
 import 'package:student/screens/tutor_screens.dart';
@@ -148,6 +149,109 @@ void main() {
       expect(find.bySemanticsLabel('ArivuVazhi logo'), findsNWidgets(2));
       final bytes = await tester.runAsync(() => rootBundle.load(BrandEmblem.asset));
       expect(bytes!.lengthInBytes, greaterThan(1000));
+    });
+  });
+
+  group('Profile', () {
+    test('completion counts name, exam goal, mobile and education, and names the first missing one', () {
+      final empty = Student.fromJson({'firstName': 'Anitha'});
+      expect(profileCompletion(empty), (25, 'Pick the exam you are preparing for'));
+      final full = Student.fromJson({
+        'firstName': 'Anitha',
+        'primaryExamId': 'tnpsc-g4',
+        'phone': '9876543210',
+        'education': [
+          {'level': 'B.A.'},
+        ],
+      });
+      expect(profileCompletion(full), (100, ''));
+    });
+
+    testWidgets('fits at 360dp: clear language chips, wide quick tiles, no duplicate Edit profile row', (tester) async {
+      final user = Student.fromJson({
+        'id': 'u1',
+        'email': 'anitha@example.com',
+        'firstName': 'Anitha',
+        'lastName': 'R',
+        'language': 'ta',
+        'preferences': {'appLanguage': 'en'},
+      });
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(AppScope(
+        state: AppState(),
+        child: MaterialApp(home: Scaffold(body: ProfileScreen(user: user, go: (_) {}, logout: () async {}))),
+      ));
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'no overflow at 360dp');
+      expect(find.text('App: English'), findsOneWidget);
+      expect(find.text('Questions: தமிழ்'), findsOneWidget);
+      expect(find.text('Pick your exam'), findsOneWidget);
+      expect(find.text('Achievements'), findsOneWidget);
+      expect(find.text('Edit profile'), findsNothing);
+    });
+  });
+
+  group('Edit profile', () {
+    test('mobile number: empty is fine, a 10-digit number is fine, anything else says why', () {
+      expect(phoneProblem(''), isNull);
+      expect(phoneProblem('9876543210'), isNull);
+      expect(phoneProblem('+91 98765 43210'), isNull);
+      expect(phoneProblem('98765-43210'), isNull);
+      expect(phoneProblem('98765'), isNotNull);
+      expect(phoneProblem('call me'), isNotNull);
+    });
+
+    test('year: four digits between 1950 and next year', () {
+      expect(yearProblem('2022'), isNull);
+      expect(yearProblem(''), isNotNull);
+      expect(yearProblem('', required: false), isNull);
+      expect(yearProblem('22'), isNotNull);
+      expect(yearProblem('abcd'), isNotNull);
+      expect(yearProblem('1900'), isNotNull);
+      expect(yearProblem('${DateTime.now().year + 2}'), isNotNull);
+    });
+
+    testWidgets('shows each detail as its own row; tapping one opens a small form with its own Save', (tester) async {
+      final user = Student.fromJson({
+        'id': 'u1',
+        'email': 'anitha@example.com',
+        'role': 'student',
+        'firstName': 'Anitha',
+        'lastName': 'R',
+        'phone': '',
+        'language': 'ta',
+        'education': [
+          {'level': 'B.A.', 'institution': 'University of Madras', 'year': '2022'},
+        ],
+        'examHistory': [],
+        'preferences': {'carryForward': true, 'notifications': true, 'appLanguage': 'en'},
+      });
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(AppScope(
+        state: AppState(),
+        child: MaterialApp(home: Scaffold(body: EditProfileScreen(user: user, onUser: (_) {}, back: () {}))),
+      ));
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'no overflow at 360dp');
+      expect(find.text('Anitha R'), findsWidgets);
+      expect(find.text('Add mobile number'), findsOneWidget);
+      // No long form and no page-level Save button any more.
+      expect(find.text('Save changes'), findsNothing);
+
+      await tester.tap(find.text('Add mobile number'));
+      await tester.pumpAndSettle();
+      expect(find.text('Mobile number'), findsWidgets);
+      expect(find.text('Save'), findsOneWidget);
+      Navigator.of(tester.element(find.text('Save'))).pop();
+      await tester.pumpAndSettle();
+
+      await tester.scrollUntilVisible(find.text('University of Madras · 2022'), 300, scrollable: find.byType(Scrollable).first);
+      expect(find.text('University of Madras · 2022'), findsOneWidget);
+      expect(find.text('Add a previous attempt'), findsOneWidget);
     });
   });
 

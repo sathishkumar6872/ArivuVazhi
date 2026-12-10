@@ -518,7 +518,7 @@ class GridRows extends StatelessWidget {
 
 // ---------------------------------------------------------------- field
 
-enum FieldKeyboard { text, email, number }
+enum FieldKeyboard { text, email, number, phone }
 
 class Field extends StatefulWidget {
   const Field({
@@ -625,6 +625,8 @@ class _FieldState extends State<Field> {
                         ? TextInputType.emailAddress
                         : widget.keyboard == FieldKeyboard.number
                         ? TextInputType.number
+                        : widget.keyboard == FieldKeyboard.phone
+                        ? TextInputType.phone
                         : TextInputType.text,
                     textCapitalization: email
                         ? TextCapitalization.none
@@ -2017,7 +2019,10 @@ Future<void> showSheet(
     isScrollControlled: true,
     backgroundColor: Colors.transparent,
     barrierColor: const Color(0x8C040B08),
-    builder: (sheetContext) => ConstrainedBox(
+    // Lifted above the keyboard so a field in the sheet is never hidden behind it.
+    builder: (sheetContext) => Padding(
+      padding: EdgeInsets.only(bottom: MediaQuery.viewInsetsOf(sheetContext).bottom),
+      child: ConstrainedBox(
       constraints: BoxConstraints(
         maxHeight: MediaQuery.of(sheetContext).size.height * 0.8,
       ),
@@ -2050,6 +2055,7 @@ Future<void> showSheet(
             ],
           ),
         ),
+      ),
       ),
     ),
   );
