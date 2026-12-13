@@ -6,6 +6,7 @@ import '../core/app_state.dart';
 import '../core/nav.dart';
 import '../core/reminders.dart';
 import '../widgets/ui.dart';
+import 'account_screens.dart' show ProfileAvatar;
 import 'current_affairs_screens.dart';
 
 /// One planner task row with a tick circle.
@@ -250,11 +251,14 @@ class _HomeScreenState extends State<HomeScreen> with SafeState {
                     ),
                     border: Border.all(color: const Color(0x4D7DB4FF)),
                   ),
-                  child: tx(
-                    name.isNotEmpty ? name[0].toUpperCase() : 'A',
-                    color: Colors.white,
-                    size: 18,
-                    weight: w800,
+                  child: ProfileAvatar(
+                    version: widget.user.photoVersion,
+                    fallback: tx(
+                      name.isNotEmpty ? name[0].toUpperCase() : 'A',
+                      color: Colors.white,
+                      size: 18,
+                      weight: w800,
+                    ),
                   ),
                 ),
               ),

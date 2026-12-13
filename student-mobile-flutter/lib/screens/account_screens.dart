@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../core/api.dart';
@@ -10,10 +11,11 @@ import '../widgets/glass.dart';
 import '../widgets/ui.dart';
 
 class ProfileScreen extends StatefulWidget {
-  const ProfileScreen({super.key, required this.user, required this.go, required this.logout});
+  const ProfileScreen({super.key, required this.user, required this.go, required this.logout, required this.onUser});
   final Student user;
   final Go go;
   final Future<void> Function() logout;
+  final ValueChanged<Student> onUser;
 
   @override
   State<ProfileScreen> createState() => _ProfileScreenState();
@@ -113,22 +115,28 @@ class _ProfileScreenState extends State<ProfileScreen> with SafeState {
         padding: const EdgeInsets.fromLTRB(16, 16, 14, 14),
         child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
           Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
-            Container(
-              width: 64,
-              height: 64,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(
-                shape: BoxShape.circle,
-                gradient: const LinearGradient(
-                  begin: Alignment.topLeft,
-                  end: Alignment.bottomRight,
-                  colors: [Color(0xFFF2F8FF), Color(0xFFBFDCFF)],
+            _PhotoButton(
+              onTap: () => unawaited(changeProfilePhoto(context, user, widget.onUser)),
+              child: Container(
+                width: 64,
+                height: 64,
+                alignment: Alignment.center,
+                decoration: BoxDecoration(
+                  shape: BoxShape.circle,
+                  gradient: const LinearGradient(
+                    begin: Alignment.topLeft,
+                    end: Alignment.bottomRight,
+                    colors: [Color(0xFFF2F8FF), Color(0xFFBFDCFF)],
+                  ),
+                  border: Border.all(color: Colors.white, width: 3),
+                  boxShadow: const [BoxShadow(color: Color(0x5519BFFF), blurRadius: 16, spreadRadius: -2)],
                 ),
-                border: Border.all(color: Colors.white, width: 3),
-                boxShadow: const [BoxShadow(color: Color(0x5519BFFF), blurRadius: 16, spreadRadius: -2)],
+                child: ProfileAvatar(
+                  version: user.photoVersion,
+                  fallback: tx(user.firstName.trim().isNotEmpty ? user.firstName.trim().characters.first.toUpperCase() : 'A',
+                      color: const Color(0xFF102A56), size: 26, weight: w800),
+                ),
               ),
-              child: tx(user.firstName.trim().isNotEmpty ? user.firstName.trim().characters.first.toUpperCase() : 'A',
-                  color: const Color(0xFF102A56), size: 26, weight: w800),
             ),
             gap(14),
             Expanded(
@@ -313,6 +321,146 @@ class _HeroChip extends StatelessWidget {
       ]),
     );
     return onTap == null ? chip : Tap(label: label, onTap: onTap, child: chip);
+  }
+}
+
+/// The profile photo filling its round frame, or [fallback] (the first letter) while there is none or it loads.
+class ProfileAvatar extends StatefulWidget {
+  const ProfileAvatar({super.key, required this.version, required this.fallback});
+  final String version;
+  final Widget fallback;
+
+  @override
+  State<ProfileAvatar> createState() => _ProfileAvatarState();
+}
+
+class _ProfileAvatarState extends State<ProfileAvatar> with SafeState {
+  Uint8List? bytes;
+
+  @override
+  void initState() {
+    super.initState();
+    _load();
+  }
+
+  @override
+  void didUpdateWidget(ProfileAvatar old) {
+    super.didUpdateWidget(old);
+    if (old.version != widget.version) _load();
+  }
+
+  void _load() {
+    final version = widget.version;
+    if (version.isEmpty) {
+      bytes = null;
+      return;
+    }
+    profilePhoto(version).then((value) {
+      if (widget.version == version) safe(() => bytes = value);
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final photo = widget.version.isEmpty ? null : bytes;
+    if (photo == null) return widget.fallback;
+    return ClipOval(
+      child: Image.memory(photo, fit: BoxFit.cover, width: double.infinity, height: double.infinity, gaplessPlayback: true),
+    );
+  }
+}
+
+/// Wraps an avatar so tapping it changes the photo; a small camera badge shows that it can.
+class _PhotoButton extends StatelessWidget {
+  const _PhotoButton({required this.child, required this.onTap});
+  final Widget child;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    return Tap(
+      label: context.t('Change profile photo'),
+      onTap: onTap,
+      child: Stack(clipBehavior: Clip.none, children: [
+        child,
+        Positioned(
+          right: -2,
+          bottom: -2,
+          child: Container(
+            width: 24,
+            height: 24,
+            decoration: BoxDecoration(
+              color: palette.primary,
+              shape: BoxShape.circle,
+              border: Border.all(color: Colors.white, width: 2),
+            ),
+            child: const Icon(Icons.photo_camera, size: 13, color: Colors.white),
+          ),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Take, choose or remove the profile photo. Saves at once and tells the app about the updated student.
+Future<void> changeProfilePhoto(BuildContext context, Student user, ValueChanged<Student> onUser) async {
+  final messenger = ScaffoldMessenger.maybeOf(context);
+  String choice = '';
+  await showSheet(
+    context,
+    title: context.t('Profile photo'),
+    builder: (sheet) {
+      void pick(String value) {
+        choice = value;
+        Navigator.of(sheet).pop();
+      }
+
+      return Column(children: [
+        _SettingsLink(icon: Icons.photo_camera_outlined, title: 'Take a photo', subtitle: 'Use your camera', onTap: () => pick('camera')),
+        _SettingsLink(
+          icon: Icons.photo_library_outlined,
+          title: 'Choose from gallery',
+          subtitle: 'Pick a photo saved on your phone',
+          divider: true,
+          onTap: () => pick('gallery'),
+        ),
+        if (user.photoVersion.isNotEmpty)
+          _SettingsLink(
+            icon: Icons.delete_outline,
+            title: 'Remove photo',
+            subtitle: 'Show the first letter of your name instead',
+            danger: true,
+            divider: true,
+            onTap: () => pick('remove'),
+          ),
+      ]);
+    },
+  );
+  if (choice.isEmpty) return;
+  void say(String text) => messenger
+    ?..hideCurrentSnackBar()
+    ..showSnackBar(SnackBar(content: Text(text), duration: const Duration(seconds: 3)));
+  try {
+    if (choice == 'remove') {
+      onUser(await removeProfilePhoto());
+      say('Photo removed');
+      return;
+    }
+    // The picker shrinks the photo, so it uploads fast and fits the server limit.
+    final file = await ImagePicker().pickImage(
+      source: choice == 'camera' ? ImageSource.camera : ImageSource.gallery,
+      maxWidth: 512,
+      maxHeight: 512,
+      imageQuality: 80,
+      preferredCameraDevice: CameraDevice.front,
+    );
+    if (file == null) return;
+    say('Saving your photo…');
+    onUser(await uploadProfilePhoto(await file.readAsBytes()));
+    say('Profile photo updated');
+  } catch (err) {
+    say(err is ApiError ? err.message : 'Could not update the photo. Please try again.');
   }
 }
 
@@ -629,13 +777,19 @@ class _EditProfileScreenState extends State<EditProfileScreen> with SafeState {
       AppCard(
         marginBottom: 14,
         child: Row(children: [
-          Container(
-            width: 58,
-            height: 58,
-            alignment: Alignment.center,
-            decoration: BoxDecoration(color: palette.mint, shape: BoxShape.circle),
-            child: tx(user.firstName.isNotEmpty ? user.firstName.characters.first.toUpperCase() : 'A',
-                color: palette.primary, size: 24, weight: w800),
+          _PhotoButton(
+            onTap: () => unawaited(changeProfilePhoto(context, user, widget.onUser)),
+            child: Container(
+              width: 58,
+              height: 58,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: palette.mint, shape: BoxShape.circle),
+              child: ProfileAvatar(
+                version: user.photoVersion,
+                fallback: tx(user.firstName.isNotEmpty ? user.firstName.characters.first.toUpperCase() : 'A',
+                    color: palette.primary, size: 24, weight: w800),
+              ),
+            ),
           ),
           gap(14),
           Expanded(

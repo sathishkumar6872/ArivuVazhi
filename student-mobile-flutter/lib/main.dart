@@ -370,7 +370,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
         return ChatScreen(
             user: user, conversationId: r.opt('conversationId'), starter: r.opt('starter'), focus: r.opt('focus') == 'true', back: back);
       case 'profile':
-        return ProfileScreen(user: user, go: push, logout: widget.onLogout);
+        return ProfileScreen(user: user, go: push, logout: widget.onLogout, onUser: widget.setUser);
       case 'editProfile':
         return EditProfileScreen(user: user, onUser: widget.setUser, back: back);
       case 'settings':

@@ -93,6 +93,9 @@ class Student {
   List<String> get examIds => raw['examIds'] is List ? (raw['examIds'] as List).map((e) => '$e').toList() : const [];
   int get streak => raw['streak'] is num ? (raw['streak'] as num).toInt() : 0;
 
+  /// Changes on every photo upload; empty when the student has no profile photo.
+  String get photoVersion => '${raw['photoVersion'] ?? ''}';
+
   /// App UI language: preferences.appLanguage, else exam language, else English.
   String get appLanguage {
     final pref = preferences['appLanguage'];
@@ -386,6 +389,46 @@ Future<void> deleteAccount(String password) async {
   await api('/account', method: 'DELETE', body: {'password': password, 'confirm': 'DELETE'});
   await storageClearSession();
 }
+
+/// Largest photo the server accepts (it checks the same limit).
+const profilePhotoMaxBytes = 300 * 1024;
+
+/// Profile photos already loaded this session, by photo version.
+final Map<String, Uint8List> _photoCache = {};
+
+/// The signed-in student's profile photo, or null when there is none or it could not load.
+Future<Uint8List?> profilePhoto(String version) async {
+  if (version.isEmpty) return null;
+  final cached = _photoCache[version];
+  if (cached != null) return cached;
+  Future<http.Response> fetch() async {
+    final headers = <String, String>{};
+    final token = await storageGet(_accessKey);
+    if (token != null && token.isNotEmpty) headers['Authorization'] = 'Bearer $token';
+    headers.addAll(await _installationHeader());
+    return http.get(Uri.parse('$apiBase/profile/photo?v=${Uri.encodeQueryComponent(version)}'), headers: headers);
+  }
+
+  try {
+    var response = await fetch();
+    if (response.statusCode == 401 && await _refreshSession() == RefreshOutcome.renewed) response = await fetch();
+    if (response.statusCode != 200 || response.bodyBytes.isEmpty) return null;
+    return _photoCache[version] = response.bodyBytes;
+  } catch (_) {
+    return null;
+  }
+}
+
+/// Uploads a new profile photo (already resized by the picker) and returns the updated student.
+Future<Student> uploadProfilePhoto(Uint8List bytes) async {
+  if (bytes.length > profilePhotoMaxBytes) throw ApiError('This photo is too large. Choose a smaller one.');
+  final student = Student.fromJson(await api('/profile/photo', method: 'PUT', body: {'data': base64Encode(bytes)}));
+  if (student.photoVersion.isNotEmpty) _photoCache[student.photoVersion] = bytes;
+  return student;
+}
+
+/// Removes the profile photo and returns the updated student.
+Future<Student> removeProfilePhoto() async => Student.fromJson(await api('/profile/photo', method: 'DELETE'));
 
 /// Problem with a new password (same rule as the server), or null when it is fine.
 String? newPasswordProblem(String current, String next, String repeat) {

@@ -20,6 +20,11 @@ export const openApiSpec = {
     "/profile": { patch: { summary: "Update profile" } },
     "/account/password": { post: { summary: "Change password (current password required); signs out other devices" } },
     "/account": { delete: { summary: "Delete the student account and its data (password and confirm: DELETE)" } },
+    "/profile/photo": {
+      get: { summary: "The student's profile photo (image bytes); 404 when none" },
+      put: { summary: "Upload or replace the profile photo ({ data: base64 JPEG/PNG/WebP, max 300 KB })" },
+      delete: { summary: "Remove the profile photo" },
+    },
     "/onboarding": { post: { summary: "Finish onboarding and select an exam" } },
     "/dashboard": { get: { summary: "Student dashboard" } },
     "/exams": { get: { summary: "Published exams" } },

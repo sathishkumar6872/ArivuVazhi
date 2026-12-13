@@ -48,6 +48,21 @@ export const User = mongoose.model(
       examIds: { type: [String], default: [] },
       streak: { type: Number, default: 0 },
       lastActiveDate: { type: String, default: "" },
+      /** Changes on every profile photo upload ("" = no photo); the app adds it to the photo URL. */
+      photoVersion: { type: String, default: "" },
+    },
+    { timestamps: true },
+  ),
+);
+
+/** A student's small profile photo (resized in the app), kept apart so User reads stay light. */
+export const ProfilePhoto = mongoose.model(
+  "ProfilePhoto",
+  new Schema(
+    {
+      userId: { type: String, required: true, unique: true },
+      mimeType: { type: String, required: true },
+      data: { type: Buffer, required: true },
     },
     { timestamps: true },
   ),
@@ -732,6 +747,10 @@ export const AiUsage = mongoose.model(
       provider: { type: String, required: true },
       feature: { type: String, required: true },
       tokens: { type: Number, default: 0 },
+      /** Model(s) the provider reported, and its real input/output token counts (0 when unknown). */
+      model: { type: String, default: "" },
+      inputTokens: { type: Number, default: 0 },
+      outputTokens: { type: Number, default: 0 },
       estimatedInr: { type: Number, default: 0 },
     },
     { timestamps: true },

@@ -4,6 +4,7 @@ import { z } from "zod";
 import { requireAuth } from "../auth.js";
 import { detectStudentLanguage, transcribeAudio, tutorReply } from "../ai.js";
 import { assertAiBudgetAvailable, estimateAiInr } from "../ai-budget.js";
+import { aiUsageFields, withAiUsage } from "../ai-usage.js";
 import { dayKey, HttpError, nid, wrap } from "../http.js";
 import { ensurePracticeQuestions, recordAnswerStats, recordSeen, visibleToStudent } from "../question-ai.js";
 import { DAILY_SET_STALE_MS, generateDailyMockSet, generatingAgeMs, studentDailyMocks } from "../daily-mock.js";
@@ -959,7 +960,7 @@ learningRouter.post(
         content: String(item.content || ""),
       }))
       .filter((item) => item.content.trim().length > 0);
-    const reply = await tutorReply({
+    const { value: reply, calls } = await withAiUsage(() => tutorReply({
       studentId: studentId(req),
       message: body.message,
       examId: conversation.examId || body.examId || req.user!.primaryExamId || "",
@@ -968,7 +969,8 @@ learningRouter.post(
       history,
       attachment: body.attachment,
       useMemory: Boolean(req.user!.aiMemoryEnabled),
-    });
+    }));
+    const usage = aiUsageFields(reply.tokens, calls);
     conversation.messages.push({ role: "user", content: body.message, sources: [], createdAt: new Date() });
     conversation.messages.push({ role: "assistant", content: reply.answer, sources: reply.sources.map((source) => source.title), createdAt: new Date() });
     const weak = req.user!.aiMemoryEnabled && /weak|struggle|difficult|கடினம்|புரியல/i.test(body.message);
@@ -982,8 +984,8 @@ learningRouter.post(
       userId: studentId(req),
       provider: reply.providerUsed,
       feature: "tutor",
-      tokens: reply.tokens,
-      estimatedInr: estimateAiInr(reply.tokens, reply.providerUsed),
+      ...usage,
+      estimatedInr: estimateAiInr(usage.tokens, reply.providerUsed),
       }),
     ]);
     res.json({

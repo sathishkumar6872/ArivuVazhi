@@ -7,6 +7,7 @@ import { config } from "../config.js";
 import { completeGemini } from "../gemini-settings.js";
 import { HttpError, nid } from "../http.js";
 import { completeChatGptResponse } from "../chatgpt-auth.js";
+import { aiUsageFields, withAiUsage } from "../ai-usage.js";
 import { AiUsage, AppConfig } from "../models.js";
 import { getOpenAiSettings } from "../openai-settings.js";
 import { completeAiJson } from "../question-ai.js";
@@ -216,9 +217,9 @@ async function ocrJson(input: { buffer: Buffer; mimeType: string; system: string
   const errors: string[] = [];
   for (const provider of providers) {
     try {
-      const raw = await ocrOnce(provider, input);
-      const tokens = Math.ceil((input.system.length + raw.length) / 4) + Math.ceil(input.buffer.length / 3000);
-      await AiUsage.create({ id: nid(), userId: "system", provider, feature: input.feature, tokens, estimatedInr: estimateAiInr(tokens, provider) });
+      const { value: raw, calls } = await withAiUsage(() => ocrOnce(provider, input));
+      const usage = aiUsageFields(Math.ceil((input.system.length + raw.length) / 4) + Math.ceil(input.buffer.length / 3000), calls);
+      await AiUsage.create({ id: nid(), userId: "system", provider, feature: input.feature, ...usage, estimatedInr: estimateAiInr(usage.tokens, provider) });
       return { json: parseJson(raw), provider };
     } catch (error) {
       errors.push(`${provider}: ${error instanceof Error ? error.message.slice(0, 160) : error}`);

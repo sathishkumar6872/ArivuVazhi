@@ -2,7 +2,7 @@ import { Router } from "express";
 import argon2 from "argon2";
 import rateLimit from "express-rate-limit";
 import { z } from "zod";
-import { deleteStudentAccount, newPasswordProblem } from "../account.js";
+import { deleteStudentAccount, newPasswordProblem, photoMimeType, PROFILE_PHOTO_MAX_BYTES } from "../account.js";
 import { audit, publicUser, requireAuth } from "../auth.js";
 import { dayKey, HttpError, nid, sendList, pageQuery, sha256, wrap } from "../http.js";
 import { visibleToStudent } from "../question-ai.js";
@@ -17,6 +17,7 @@ import {
   Notification,
   PlannerTask,
   PracticeSession,
+  ProfilePhoto,
   Question,
   RefreshToken,
   Subject,
@@ -115,6 +116,55 @@ studentRouter.delete(
     await audit(user.id, "account_delete", "user", user.id);
     await deleteStudentAccount(user.id);
     res.json({ data: { deleted: true } });
+  }),
+);
+
+const photoLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  message: { error: { code: "RATE_LIMITED", message: "Too many photo changes. Try again in a few minutes." } },
+});
+
+/** Upload or replace the profile photo: { data: base64 } of a JPEG, PNG or WebP up to 300 KB. */
+studentRouter.put(
+  "/profile/photo",
+  photoLimit,
+  wrap(async (req, res) => {
+    const tooLarge = "This photo is too large. Choose a smaller one.";
+    const body = z.object({ data: z.string().min(1).max(Math.ceil((PROFILE_PHOTO_MAX_BYTES * 4) / 3) + 8, tooLarge) }).parse(req.body);
+    const bytes = Buffer.from(body.data, "base64");
+    if (bytes.length > PROFILE_PHOTO_MAX_BYTES) throw new HttpError(413, tooLarge, "PHOTO_TOO_LARGE");
+    const mimeType = photoMimeType(bytes);
+    if (!mimeType) throw new HttpError(400, "Choose a JPG, PNG or WebP photo.", "PHOTO_INVALID");
+    const userId = owner(req);
+    await ProfilePhoto.updateOne({ userId }, { $set: { mimeType, data: bytes } }, { upsert: true });
+    const user = await User.findOneAndUpdate({ id: userId }, { $set: { photoVersion: nid() } }, { new: true }).lean();
+    res.json({ data: publicUser(user as never) });
+  }),
+);
+
+studentRouter.get(
+  "/profile/photo",
+  wrap(async (req, res) => {
+    // Not lean: a document gives the bytes as a Buffer (lean gives a BSON Binary).
+    const photo = await ProfilePhoto.findOne({ userId: owner(req) });
+    if (!photo) throw new HttpError(404, "No profile photo", "NOT_FOUND");
+    // The app asks with ?v=<photoVersion>, so a new upload is a new URL; old ones may stay cached.
+    res.setHeader("Cache-Control", "private, max-age=31536000, immutable");
+    res.type(photo.mimeType).send(photo.data);
+  }),
+);
+
+studentRouter.delete(
+  "/profile/photo",
+  photoLimit,
+  wrap(async (req, res) => {
+    const userId = owner(req);
+    await ProfilePhoto.deleteOne({ userId });
+    const user = await User.findOneAndUpdate({ id: userId }, { $set: { photoVersion: "" } }, { new: true }).lean();
+    res.json({ data: publicUser(user as never) });
   }),
 );
 

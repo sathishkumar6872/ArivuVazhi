@@ -4,6 +4,7 @@ import { completeGemini } from "./gemini-settings.js";
 import { config } from "./config.js";
 import { HttpError, nid } from "./http.js";
 import { assertAiBudgetAvailable, estimateAiInr } from "./ai-budget.js";
+import { aiUsageFields, withAiUsage } from "./ai-usage.js";
 import { AiUsage, AppConfig, Exam, PracticeSession, Question, QuestionSeen, Subject, Topic, User } from "./models.js";
 import { stemKey } from "./governance.js";
 import { getOpenAiSettings } from "./openai-settings.js";
@@ -414,7 +415,10 @@ export async function generateForStudent(input: {
 }) {
   const label = (item: { name: string; nameEn?: string | null; nameTa?: string | null }) =>
     input.language === "ta" ? item.nameTa || item.name : item.nameEn || item.name;
-  const { questions: generated, provider } = await generateMcqBundle({
+  const {
+    value: { questions: generated, provider },
+    calls,
+  } = await withAiUsage(() => generateMcqBundle({
       examName: input.exam.name,
       examCode: input.exam.code,
       authority: input.exam.authority,
@@ -425,7 +429,7 @@ export async function generateForStudent(input: {
       count: input.count,
       avoidStems: input.avoidStems,
       batchSize: input.batchSize,
-  });
+  }));
   const keyed = generated.map((item) => ({ item, key: stemKey(item.stem) }));
   const clashes = await Question.find({ examId: input.exam.id, stemKey: { $in: keyed.map((row) => row.key) } })
     .select("stemKey")
@@ -467,15 +471,15 @@ export async function generateForStudent(input: {
     );
     if (input.reviewInline) await review;
   }
-  const tokens = Math.ceil(JSON.stringify(generated).length / 4);
+  const usage = aiUsageFields(Math.ceil(JSON.stringify(generated).length / 4), calls);
   await AiUsage.create({
     id: nid(),
     // Shared bank top-ups have no student.
     userId: input.studentId || "system",
     provider,
     feature: input.feature,
-    tokens,
-    estimatedInr: estimateAiInr(tokens, provider),
+    ...usage,
+    estimatedInr: estimateAiInr(usage.tokens, provider),
   });
   return { docs, provider };
 }
@@ -743,11 +747,11 @@ Return ONLY JSON: {"results":[{"index":0,"ok":true,"reason":""}]}. Give a short 
   const user = JSON.stringify(
     items.map((item, index) => ({ index, stem: item.stem, options: item.options, correctKey: item.correctKey, explanation: item.explanation })),
   );
-  const raw = await withTimeout(completeRaw(system, user, provider), "Question review");
+  const { value: raw, calls } = await withAiUsage(() => withTimeout(completeRaw(system, user, provider), "Question review"));
   const parsed = reviewSchema.parse(extractJson(raw));
   const byIndex = new Map(parsed.results.map((row) => [row.index, row]));
-  const tokens = Math.ceil((user.length + raw.length) / 4);
-  await AiUsage.create({ id: nid(), userId: "system", provider, feature: "question_review", tokens, estimatedInr: estimateAiInr(tokens, provider) });
+  const usage = aiUsageFields(Math.ceil((user.length + raw.length) / 4), calls);
+  await AiUsage.create({ id: nid(), userId: "system", provider, feature: "question_review", ...usage, estimatedInr: estimateAiInr(usage.tokens, provider) });
   // Anything the reviewer did not return is treated as not checked (stays for an admin).
   return { verdicts: items.map((_, index) => ({ ok: byIndex.get(index)?.ok === true, reason: byIndex.get(index)?.reason || "Not checked" })), provider };
 }
@@ -826,8 +830,8 @@ export async function completeAiJson(input: { system: string; user: string; feat
     provider = input.provider;
   }
   if (provider === "local") throw new HttpError(503, "Enable ChatGPT or Gemini in AI providers first.", "AI_UNAVAILABLE");
-  const raw = await withTimeout(completeRaw(input.system, input.user, provider), input.label);
-  const tokens = Math.ceil((input.system.length + input.user.length + raw.length) / 4);
-  await AiUsage.create({ id: nid(), userId: input.userId || "system", provider, feature: input.feature, tokens, estimatedInr: estimateAiInr(tokens, provider) });
+  const { value: raw, calls } = await withAiUsage(() => withTimeout(completeRaw(input.system, input.user, provider), input.label));
+  const usage = aiUsageFields(Math.ceil((input.system.length + input.user.length + raw.length) / 4), calls);
+  await AiUsage.create({ id: nid(), userId: input.userId || "system", provider, feature: input.feature, ...usage, estimatedInr: estimateAiInr(usage.tokens, provider) });
   return { json: extractJson(raw), provider };
 }

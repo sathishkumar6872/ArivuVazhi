@@ -1,4 +1,5 @@
 import { assertAiBudgetAvailable, estimateAiInr } from "./ai-budget.js";
+import { aiUsageFields, type AiCallUsage } from "./ai-usage.js";
 import { completeChatGptResponse, getChatGptStatus } from "./chatgpt-auth.js";
 import { completeGemini, getGeminiSettings } from "./gemini-settings.js";
 import { nextIstRun } from "./governance.js";
@@ -107,10 +108,10 @@ function shiftDay(day: string, delta: number) {
   return new Date(Date.UTC(y, m - 1, d + delta)).toISOString().slice(0, 10);
 }
 
-async function logUsage(provider: string, text: string) {
-  const tokens = Math.ceil(text.length / 4);
+async function logUsage(provider: string, text: string, calls: AiCallUsage[] = []) {
+  const usage = aiUsageFields(Math.ceil(text.length / 4), calls);
   try {
-    await AiUsage.create({ id: nid(), userId: "system", provider, feature: JOB, tokens, estimatedInr: estimateAiInr(tokens, provider) });
+    await AiUsage.create({ id: nid(), userId: "system", provider, feature: JOB, ...usage, estimatedInr: estimateAiInr(usage.tokens, provider) });
   } catch {
     // Usage logging must never break the run.
   }
@@ -124,7 +125,9 @@ async function chatgpt(system: string, user: string, webSearch: boolean, model?:
     input: [{ role: "user", content: user }],
     tools: webSearch ? [{ type: "web_search" }] : undefined,
   });
-  await logUsage("chatgpt", system + user + result.text);
+  await logUsage("chatgpt", system + user + result.text, [
+    { model: result.model, inputTokens: result.usage?.inputTokens || 0, outputTokens: result.usage?.outputTokens || 0 },
+  ]);
   return result.text;
 }
 

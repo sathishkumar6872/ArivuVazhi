@@ -181,7 +181,7 @@ void main() {
       addTearDown(tester.view.reset);
       await tester.pumpWidget(AppScope(
         state: AppState(),
-        child: MaterialApp(home: Scaffold(body: ProfileScreen(user: user, go: (_) {}, logout: () async {}))),
+        child: MaterialApp(home: Scaffold(body: ProfileScreen(user: user, go: (_) {}, logout: () async {}, onUser: (_) {}))),
       ));
       await tester.pump();
       expect(tester.takeException(), isNull, reason: 'no overflow at 360dp');
@@ -191,6 +191,34 @@ void main() {
       expect(find.text('Achievements'), findsOneWidget);
       expect(find.text('Edit profile'), findsNothing);
     });
+
+    for (final hasPhoto in [false, true]) {
+      testWidgets('tapping the avatar offers camera and gallery${hasPhoto ? ', and remove when there is a photo' : ''}', (tester) async {
+        final user = Student.fromJson({
+          'id': 'u1',
+          'email': 'anitha@example.com',
+          'firstName': 'Anitha',
+          if (hasPhoto) 'photoVersion': 'v1',
+        });
+        tester.view.physicalSize = const Size(360, 780);
+        tester.view.devicePixelRatio = 1;
+        addTearDown(tester.view.reset);
+        await tester.pumpWidget(AppScope(
+          state: AppState(),
+          child: MaterialApp(home: Scaffold(body: ProfileScreen(user: user, go: (_) {}, logout: () async {}, onUser: (_) {}))),
+        ));
+        await tester.pump();
+        // Until a photo loads, the first letter shows.
+        expect(find.text('A'), findsOneWidget);
+        await tester.tap(find.byIcon(Icons.photo_camera));
+        await tester.pumpAndSettle();
+        expect(find.text('Profile photo'), findsOneWidget);
+        expect(find.text('Take a photo'), findsOneWidget);
+        expect(find.text('Choose from gallery'), findsOneWidget);
+        expect(find.text('Remove photo'), hasPhoto ? findsOneWidget : findsNothing);
+        expect(tester.takeException(), isNull);
+      });
+    }
   });
 
   group('Account', () {

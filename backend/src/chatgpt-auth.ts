@@ -4,6 +4,7 @@ import { config } from "./config.js";
 import { decryptSecret, encryptSecret } from "./crypto-secret.js";
 import { HttpError } from "./http.js";
 import { AppConfig } from "./models.js";
+import { noteAiCall } from "./ai-usage.js";
 
 /**
  * Sign in with ChatGPT for a locally run project: the admin authorizes ArivuVazhi in the browser,
@@ -839,7 +840,7 @@ const limitedUntil = new Map<string, number>();
  * tries each backup account in turn. With a `token` only that token is used.
  */
 export async function completeChatGptResponse(input: ChatGptRequest): Promise<ChatGptCompletion> {
-  if (input.token) return callChatGptResponses(input.token, input);
+  if (input.token) return counted(await callChatGptResponses(input.token, input));
   const main = await readTokens();
   const accounts: AccountRecord[] = [
     ...(main ? [{ ref: { kind: "primary" } as AccountRef, label: "main", ...main }] : []),
@@ -855,7 +856,7 @@ export async function completeChatGptResponse(input: ChatGptRequest): Promise<Ch
     try {
       const result = await callChatGptResponses(await accessTokenFor(record), input);
       limitedUntil.delete(refKey(record.ref));
-      return result;
+      return counted(result);
     } catch (error) {
       lastError = error;
       const message = error instanceof Error ? error.message : String(error);
@@ -864,6 +865,12 @@ export async function completeChatGptResponse(input: ChatGptRequest): Promise<Ch
     }
   }
   throw lastError instanceof Error ? lastError : new Error("ChatGPT call failed");
+}
+
+/** Reports the call's real model and token counts to the surrounding usage log (see ai-usage.ts). */
+function counted(result: ChatGptCompletion) {
+  noteAiCall({ model: result.model, inputTokens: result.usage?.inputTokens || 0, outputTokens: result.usage?.outputTokens || 0 });
+  return result;
 }
 
 /** ChatGPT plan Responses API requires stream:true for several models (e.g. gpt-6-luna). */

@@ -24,6 +24,7 @@ export interface AuthUser {
   phone: string;
   education: Array<{ level?: string; institution?: string; year?: string }>;
   examHistory: Array<{ examName?: string; year?: string; result?: string }>;
+  photoVersion?: string;
 }
 
 declare global {
@@ -112,5 +113,6 @@ export function publicUser(user: AuthUser) {
     examIds: user.examIds,
     streak: user.streak,
     lastActiveDate: user.lastActiveDate,
+    photoVersion: user.photoVersion || "",
   };
 }
