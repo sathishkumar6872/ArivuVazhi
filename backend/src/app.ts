@@ -21,6 +21,9 @@ import { pyqAdminRouter } from "./routes/pyq-admin.js";
 import { completeGoogleAuth } from "./storage/index.js";
 import crypto from "node:crypto";
 
+const DEPLOYED_COMMIT = (process.env.RENDER_GIT_COMMIT || process.env.GIT_COMMIT || "").slice(0, 7) || "unknown";
+const STARTED_AT = new Date().toISOString();
+
 function safeEqual(left: string, right: string) {
   const a = Buffer.from(left);
   const b = Buffer.from(right);
@@ -83,9 +86,12 @@ export function createApp() {
   app.use("/api/v1/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false }));
   app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(openApiSpec));
   app.get("/api/v1/openapi.json", (_req, res) => res.json(openApiSpec));
+  // `commit` (set by Render on each deploy) and `startedAt` show which code is live.
   app.get("/api/v1/health", (_req, res) => {
     const db = mongoose.connection.readyState === 1 ? "up" : "down";
-    res.status(db === "up" ? 200 : 503).json({ data: { status: db === "up" ? "ok" : "degraded", db, service: "arivuvazhi-api" } });
+    res.status(db === "up" ? 200 : 503).json({
+      data: { status: db === "up" ? "ok" : "degraded", db, service: "arivuvazhi-api", commit: DEPLOYED_COMMIT, startedAt: STARTED_AT },
+    });
   });
   // External cron trigger for hosts that sleep at 02:00 (e.g. free tiers). Disabled unless CRON_SECRET is set.
   // The cron gets a runId back and polls GET .../daily-mocks/:runId until `finished` is true.

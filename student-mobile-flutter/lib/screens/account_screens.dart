@@ -854,22 +854,38 @@ class _AddRow extends StatelessWidget {
 }
 
 class _FormField {
-  const _FormField(this.key, this.label, {this.icon, this.keyboard = FieldKeyboard.text, this.placeholder});
+  const _FormField(this.key, this.label, {this.icon, this.keyboard = FieldKeyboard.text, this.placeholder, this.secure = false});
   final String key;
   final String label;
   final IconData? icon;
   final FieldKeyboard keyboard;
   final String? placeholder;
+  final bool secure;
 }
 
 /// The small form inside a sheet: its own Save (and Remove for an existing entry). Closes when saved;
 /// a problem stays in the sheet, right above the button, where the student is looking.
 class _FormSheet extends StatefulWidget {
-  const _FormSheet({required this.fields, required this.initial, required this.onSave, this.onRemove});
+  const _FormSheet({
+    required this.fields,
+    required this.initial,
+    required this.onSave,
+    this.onRemove,
+    this.note = '',
+    this.saveLabel = 'Save',
+    this.saveIcon = Icons.check,
+    this.danger = false,
+  });
   final List<_FormField> fields;
   final Map<String, String> initial;
   final Future<String?> Function(Map<String, String> values) onSave;
   final Future<String?> Function()? onRemove;
+
+  /// Short line above the fields (what this does, or a warning when [danger]).
+  final String note;
+  final String saveLabel;
+  final IconData saveIcon;
+  final bool danger;
 
   @override
   State<_FormSheet> createState() => _FormSheetState();
@@ -878,21 +894,35 @@ class _FormSheet extends StatefulWidget {
 class _FormSheetState extends State<_FormSheet> with SafeState {
   late final Map<String, String> values = {for (final field in widget.fields) field.key: widget.initial[field.key] ?? ''};
   String problem = '';
+  bool busy = false;
 
   Future<void> _run(Future<String?> Function() action) async {
-    setState(() => problem = '');
+    if (busy) return;
+    setState(() {
+      problem = '';
+      busy = true;
+    });
     final result = await action();
     if (!mounted) return;
     if (result == null) {
       Navigator.of(context).pop();
     } else {
-      setState(() => problem = result);
+      setState(() {
+        problem = result;
+        busy = false;
+      });
     }
   }
 
   @override
   Widget build(BuildContext context) {
+    final palette = context.palette;
     return Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+      if (widget.note.isNotEmpty)
+        Padding(
+          padding: const EdgeInsets.only(bottom: 12),
+          child: tx(widget.note, color: widget.danger ? palette.danger : palette.muted, size: 13),
+        ),
       for (final field in widget.fields)
         Field(
           label: field.label,
@@ -900,10 +930,18 @@ class _FormSheetState extends State<_FormSheet> with SafeState {
           icon: field.icon,
           keyboard: field.keyboard,
           placeholder: field.placeholder,
+          secure: field.secure,
+          passwordToggle: field.secure,
           onChanged: (v) => setState(() => values[field.key] = v),
         ),
       if (problem.isNotEmpty) AppBanner(message: problem),
-      AppButton(label: context.t('Save'), icon: Icons.check, onPress: () => _run(() => widget.onSave(values))),
+      AppButton(
+        label: context.t(widget.saveLabel),
+        icon: widget.saveIcon,
+        tone: widget.danger ? Tone.danger : Tone.primary,
+        loading: busy,
+        onPress: () => _run(() => widget.onSave(values)),
+      ),
       if (widget.onRemove != null)
         AppButton(label: context.t('Remove'), icon: Icons.delete_outline, tone: Tone.ghost, onPress: () => _run(widget.onRemove!)),
     ]);
@@ -1061,11 +1099,21 @@ class _AchievementsScreenState extends State<AchievementsScreen> with SafeState 
 }
 
 class SettingsScreen extends StatefulWidget {
-  const SettingsScreen({super.key, required this.user, required this.onUser, required this.back, required this.go});
+  const SettingsScreen({
+    super.key,
+    required this.user,
+    required this.onUser,
+    required this.back,
+    required this.go,
+    required this.onSignedOut,
+  });
   final Student user;
   final ValueChanged<Student> onUser;
   final VoidCallback back;
   final Go go;
+
+  /// Called after the account is deleted (returns to sign-in).
+  final Future<void> Function() onSignedOut;
 
   @override
   State<SettingsScreen> createState() => _SettingsScreenState();
@@ -1087,6 +1135,70 @@ class _SettingsScreenState extends State<SettingsScreen> with SafeState {
     } catch (err) {
       safe(() => error = errorText(err, 'Could not save'));
     }
+  }
+
+  void _changePassword() {
+    setState(() {
+      error = '';
+      message = '';
+    });
+    unawaited(showSheet(
+      context,
+      title: context.t('Change password'),
+      builder: (_) => _FormSheet(
+        note: 'You stay signed in on this phone. Other devices will be signed out.',
+        fields: const [
+          _FormField('current', 'Current password', icon: Icons.lock_outline, secure: true),
+          _FormField('next', 'New password', icon: Icons.lock_reset, secure: true, placeholder: '8+ characters, a letter and a number'),
+          _FormField('repeat', 'Type the new password again', icon: Icons.lock_reset, secure: true),
+        ],
+        initial: const {},
+        saveLabel: 'Change password',
+        onSave: (v) async {
+          if (v['current']!.isEmpty) return 'Enter your current password.';
+          final problem = newPasswordProblem(v['current']!, v['next']!, v['repeat']!);
+          if (problem != null) return problem;
+          try {
+            await changePassword(v['current']!, v['next']!);
+            safe(() => message = 'Password changed. Other devices are signed out.');
+            return null;
+          } catch (err) {
+            return errorText(err, 'Could not change the password. Try again.');
+          }
+        },
+      ),
+    ));
+  }
+
+  void _deleteAccount() {
+    setState(() {
+      error = '';
+      message = '';
+    });
+    unawaited(showSheet(
+      context,
+      title: context.t('Delete account'),
+      builder: (_) => _FormSheet(
+        danger: true,
+        note: 'This removes your account, practice history, mock results, notes, bookmarks, study plan and '
+            'AI Tutor memory. It cannot be undone.',
+        fields: const [_FormField('password', 'Enter your password to confirm', icon: Icons.lock_outline, secure: true)],
+        initial: const {},
+        saveLabel: 'Delete my account',
+        saveIcon: Icons.delete_forever_outlined,
+        onSave: (v) async {
+          if (v['password']!.isEmpty) return 'Enter your password to confirm.';
+          try {
+            await deleteAccount(v['password']!);
+          } catch (err) {
+            return errorText(err, 'Could not delete the account. Try again.');
+          }
+          // The sheet closes itself; then leave for sign-in.
+          scheduleMicrotask(() => unawaited(widget.onSignedOut()));
+          return null;
+        },
+      ),
+    ));
   }
 
   @override
@@ -1123,6 +1235,29 @@ class _SettingsScreenState extends State<SettingsScreen> with SafeState {
           ),
         ]),
       ),
+      Padding(
+        padding: const EdgeInsets.only(top: 4, bottom: 8),
+        child: tx('Account', color: palette.primary, weight: w800),
+      ),
+      AppCard(
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Column(children: [
+          _SettingsLink(
+            icon: Icons.lock_outline,
+            title: 'Change password',
+            subtitle: 'Other devices will be signed out',
+            onTap: _changePassword,
+          ),
+          _SettingsLink(
+            icon: Icons.delete_outline,
+            title: 'Delete account',
+            subtitle: 'Remove your account and all your data',
+            danger: true,
+            divider: true,
+            onTap: _deleteAccount,
+          ),
+        ]),
+      ),
       AppCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           tx('Privacy and data', color: palette.ink, weight: w800),
@@ -1145,6 +1280,54 @@ class _SettingsScreenState extends State<SettingsScreen> with SafeState {
         ),
       ),
     ]);
+  }
+}
+
+/// A tappable row in Settings (icon, title, short line, chevron); red when [danger].
+class _SettingsLink extends StatelessWidget {
+  const _SettingsLink({
+    required this.icon,
+    required this.title,
+    required this.subtitle,
+    required this.onTap,
+    this.danger = false,
+    this.divider = false,
+  });
+  final IconData icon;
+  final String title;
+  final String subtitle;
+  final VoidCallback onTap;
+  final bool danger;
+  final bool divider;
+
+  @override
+  Widget build(BuildContext context) {
+    final palette = context.palette;
+    final color = danger ? palette.danger : (palette.dark ? palette.ink : palette.primary);
+    return Tap(
+      label: title,
+      onTap: onTap,
+      child: Container(
+        padding: const EdgeInsets.symmetric(vertical: 11),
+        decoration: BoxDecoration(border: divider ? Border(top: BorderSide(color: palette.line)) : null),
+        child: Row(children: [
+          Container(
+            width: 40,
+            height: 40,
+            decoration: BoxDecoration(color: danger ? palette.dangerSoft : palette.greenSoft, borderRadius: BorderRadius.circular(12)),
+            child: Icon(icon, size: 21, color: color),
+          ),
+          gap(14),
+          Expanded(
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              tx(context.t(title), color: danger ? palette.danger : palette.ink, weight: w700),
+              tx(subtitle, color: palette.muted, size: 12.5, lines: 2),
+            ]),
+          ),
+          Icon(Icons.chevron_right, size: 22, color: palette.muted),
+        ]),
+      ),
+    );
   }
 }
 

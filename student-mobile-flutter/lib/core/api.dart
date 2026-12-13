@@ -371,6 +371,32 @@ Future<RefreshOutcome> _refreshSession() {
   return _refreshInFlight!;
 }
 
+/// Changes the password. This device stays signed in; the server signs out every other device.
+Future<void> changePassword(String current, String next) async {
+  final refresh = await storageGet(_refreshKey);
+  await api('/account/password', method: 'POST', body: {
+    'currentPassword': current,
+    'newPassword': next,
+    if (refresh != null && refresh.isNotEmpty) 'refreshToken': refresh,
+  });
+}
+
+/// Deletes the account and all its data on the server, then forgets the session here.
+Future<void> deleteAccount(String password) async {
+  await api('/account', method: 'DELETE', body: {'password': password, 'confirm': 'DELETE'});
+  await storageClearSession();
+}
+
+/// Problem with a new password (same rule as the server), or null when it is fine.
+String? newPasswordProblem(String current, String next, String repeat) {
+  if (next.length < 8) return 'Use at least 8 characters.';
+  if (!RegExp(r'[A-Za-z]').hasMatch(next)) return 'Add at least one letter.';
+  if (!RegExp(r'[0-9]').hasMatch(next)) return 'Add at least one number.';
+  if (next == current) return 'The new password must be different from the current one.';
+  if (next != repeat) return 'The two new passwords do not match.';
+  return null;
+}
+
 Future<void> logoutSession() async {
   final refreshToken = await storageGet(_refreshKey);
   if (refreshToken != null && refreshToken.isNotEmpty) {

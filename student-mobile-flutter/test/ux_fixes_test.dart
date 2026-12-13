@@ -193,6 +193,44 @@ void main() {
     });
   });
 
+  group('Account', () {
+    test('new password: same rule as sign-up, differs from the current one, typed twice the same', () {
+      expect(newPasswordProblem('Old12345', 'Fresh2026', 'Fresh2026'), isNull);
+      expect(newPasswordProblem('Old12345', 'short1', 'short1'), contains('8 characters'));
+      expect(newPasswordProblem('Old12345', 'onlyletters', 'onlyletters'), contains('number'));
+      expect(newPasswordProblem('Old12345', '1234567890', '1234567890'), contains('letter'));
+      expect(newPasswordProblem('Same1234', 'Same1234', 'Same1234'), contains('different'));
+      expect(newPasswordProblem('Old12345', 'Fresh2026', 'Fresh2027'), contains('match'));
+    });
+
+    testWidgets('Settings lists Change password and Delete account; delete warns before asking for the password', (tester) async {
+      final user = Student.fromJson({'id': 'u1', 'email': 'a@example.com', 'firstName': 'Anitha', 'preferences': {}});
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(AppScope(
+        state: AppState(),
+        child: MaterialApp(
+          home: Scaffold(
+            body: SettingsScreen(user: user, onUser: (_) {}, back: () {}, go: (_) {}, onSignedOut: () async {}),
+          ),
+        ),
+      ));
+      await tester.pump();
+      expect(tester.takeException(), isNull, reason: 'no overflow at 360dp');
+      expect(find.text('Change password'), findsOneWidget);
+      await tester.scrollUntilVisible(find.text('Delete account'), 200, scrollable: find.byType(Scrollable).first);
+      await tester.tap(find.text('Delete account'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('cannot be undone'), findsOneWidget);
+      expect(find.text('Delete my account'), findsOneWidget);
+      // Empty password: the sheet explains instead of calling the server.
+      await tester.tap(find.text('Delete my account'));
+      await tester.pump();
+      expect(find.text('Enter your password to confirm.'), findsOneWidget);
+    });
+  });
+
   group('Edit profile', () {
     test('mobile number: empty is fine, a 10-digit number is fine, anything else says why', () {
       expect(phoneProblem(''), isNull);

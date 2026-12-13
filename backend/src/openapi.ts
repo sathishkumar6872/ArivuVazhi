@@ -18,6 +18,8 @@ export const openApiSpec = {
     "/auth/logout": { post: { summary: "Revoke refresh token", security: [] } },
     "/me": { get: { summary: "Current user" } },
     "/profile": { patch: { summary: "Update profile" } },
+    "/account/password": { post: { summary: "Change password (current password required); signs out other devices" } },
+    "/account": { delete: { summary: "Delete the student account and its data (password and confirm: DELETE)" } },
     "/onboarding": { post: { summary: "Finish onboarding and select an exam" } },
     "/dashboard": { get: { summary: "Student dashboard" } },
     "/exams": { get: { summary: "Published exams" } },

@@ -1,7 +1,10 @@
 import { Router } from "express";
+import argon2 from "argon2";
+import rateLimit from "express-rate-limit";
 import { z } from "zod";
+import { deleteStudentAccount, newPasswordProblem } from "../account.js";
 import { audit, publicUser, requireAuth } from "../auth.js";
-import { dayKey, HttpError, nid, sendList, pageQuery, wrap } from "../http.js";
+import { dayKey, HttpError, nid, sendList, pageQuery, sha256, wrap } from "../http.js";
 import { visibleToStudent } from "../question-ai.js";
 import { levelsByTopic, NO_PROGRESS, practiceAnswers, studyStreak, topicProgress } from "../practice-progress.js";
 import { prepareStudentMocks } from "../daily-mock.js";
@@ -15,6 +18,7 @@ import {
   PlannerTask,
   PracticeSession,
   Question,
+  RefreshToken,
   Subject,
   Ticket,
   Topic,
@@ -45,8 +49,14 @@ studentRouter.patch(
         lastName: z.string().trim().max(60).optional(),
         phone: z.string().trim().max(20).optional(),
         language: z.enum(["ta", "en"]).optional(),
-        education: z.array(z.object({ level: z.string(), institution: z.string(), year: z.string() })).optional(),
-        examHistory: z.array(z.object({ examName: z.string(), year: z.string(), result: z.string() })).optional(),
+        education: z
+          .array(z.object({ level: z.string().trim().max(80), institution: z.string().trim().max(120), year: z.string().trim().max(4) }))
+          .max(10)
+          .optional(),
+        examHistory: z
+          .array(z.object({ examName: z.string().trim().max(80), year: z.string().trim().max(4), result: z.string().trim().max(60) }))
+          .max(20)
+          .optional(),
         preferences: z.object({
           carryForward: z.boolean(),
           notifications: z.boolean(),
@@ -57,6 +67,54 @@ studentRouter.patch(
       .parse(req.body);
     const user = await User.findOneAndUpdate({ id: owner(req) }, body, { new: true }).lean();
     res.json({ data: publicUser(user as never) });
+  }),
+);
+
+// Password checks: a few tries per 15 minutes per address, so a stolen session cannot guess the password.
+const passwordLimit = rateLimit({ windowMs: 15 * 60 * 1000, limit: 10, standardHeaders: true, legacyHeaders: false });
+
+async function checkPassword(userId: string, password: string) {
+  const user = await User.findOne({ id: userId }).select("+passwordHash");
+  if (!user) throw new HttpError(404, "Account not found", "NOT_FOUND");
+  if (!(await argon2.verify(user.passwordHash, password))) {
+    throw new HttpError(400, "Your current password is not correct.", "WRONG_PASSWORD");
+  }
+  return user;
+}
+
+studentRouter.post(
+  "/account/password",
+  passwordLimit,
+  wrap(async (req, res) => {
+    const body = z
+      .object({ currentPassword: z.string().min(1).max(128), newPassword: z.string().max(256), refreshToken: z.string().optional() })
+      .parse(req.body);
+    const problem = newPasswordProblem(body.currentPassword, body.newPassword);
+    if (problem) throw new HttpError(400, problem, "WEAK_PASSWORD");
+    const user = await checkPassword(owner(req), body.currentPassword);
+    user.passwordHash = await argon2.hash(body.newPassword);
+    await user.save();
+    // Sign out every other device; this one keeps its session.
+    const keep = body.refreshToken ? sha256(body.refreshToken) : "";
+    const signedOut = await RefreshToken.updateMany(
+      { userId: user.id, revokedAt: null, ...(keep ? { tokenHash: { $ne: keep } } : {}) },
+      { revokedAt: new Date() },
+    );
+    await audit(user.id, "password_change", "user", user.id);
+    res.json({ data: { changed: true, otherDevicesSignedOut: signedOut.modifiedCount } });
+  }),
+);
+
+studentRouter.delete(
+  "/account",
+  passwordLimit,
+  wrap(async (req, res) => {
+    const body = z.object({ password: z.string().min(1).max(128), confirm: z.literal("DELETE") }).parse(req.body);
+    if (req.user!.role !== "student") throw new HttpError(403, "Staff accounts are removed by an administrator.", "FORBIDDEN");
+    const user = await checkPassword(owner(req), body.password);
+    await audit(user.id, "account_delete", "user", user.id);
+    await deleteStudentAccount(user.id);
+    res.json({ data: { deleted: true } });
   }),
 );
 

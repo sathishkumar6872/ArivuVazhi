@@ -374,7 +374,7 @@ class _ShellState extends State<Shell> with WidgetsBindingObserver {
       case 'editProfile':
         return EditProfileScreen(user: user, onUser: widget.setUser, back: back);
       case 'settings':
-        return SettingsScreen(user: user, onUser: widget.setUser, back: back, go: push);
+        return SettingsScreen(user: user, onUser: widget.setUser, back: back, go: push, onSignedOut: widget.onLogout);
       case 'aiMemory':
         return AiMemoryScreen(user: user, onUser: widget.setUser, back: back);
       case 'notes':
