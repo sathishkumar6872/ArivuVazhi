@@ -6,6 +6,7 @@ import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/nav.dart';
 import '../widgets/ui.dart';
+import '../widgets/question_text.dart';
 import 'home_screens.dart' show StatTile;
 
 const _statusLabel = {'completed': 'Completed', 'abandoned': 'Left midway', 'active': 'In progress'};
@@ -422,12 +423,13 @@ class _PyqPaperScreenState extends State<PyqPaperScreen> with SafeState {
         ProgressBar(value: (index + (selected != null ? 1 : 0)) / questions.length * 100),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
-          child: tx(str(question['stem']), color: palette.ink, size: 17, weight: w700, lineHeight: 24),
+          child: QuestionStem(str(question['stem'])),
         ),
         for (final option in asList(question['options']))
           Choice(
             letter: str(option['key']),
             text: str(option['text']),
+            matches: optionMatches(str(question['stem']), str(option['text'])),
             state: selected == str(option['key']) ? ChoiceState.selected : ChoiceState.idle,
             onPress: () => setState(() => answers[str(question['id'])] = str(option['key'])),
           ),
@@ -453,7 +455,7 @@ class _PyqPaperScreenState extends State<PyqPaperScreen> with SafeState {
               color: correct ? palette.greenSoft : palette.dangerSoft,
               borderColor: Colors.transparent,
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                tx('${q + 1}. ${str(item['stem'])}', color: palette.ink, weight: w700),
+                tx('${q + 1}. ${stemAsLines(str(item['stem']))}', color: palette.ink, weight: w700),
                 gap(6),
                 tx(
                   correct
@@ -661,7 +663,7 @@ class _PracticeScreenState extends State<PracticeScreen> with SafeState {
       if (!loading && tab == 'Topics' && hasExam && exam != null && topics.isEmpty)
         const Empty(title: 'No topics yet', body: 'Topics for your exam are being prepared. Please check back soon.'),
       if (!loading && tab == 'Saved')
-        for (final question in marks) AppCard(child: tx(str(question['stem']), color: palette.ink, weight: w700)),
+        for (final question in marks) AppCard(child: tx(stemAsLines(str(question['stem'])), color: palette.ink, weight: w700)),
       if (!loading && tab == 'Saved' && marks.isEmpty)
         const Empty(title: 'No bookmarks', body: 'Save a question after you check the answer.'),
       if (!loading && tab == 'History')
@@ -1004,7 +1006,7 @@ class _QuizScreenState extends State<QuizScreen> with SafeState {
         ProgressBar(value: (index + (feedback != null ? 1 : 0)) / questions.length * 100),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 12),
-          child: tx(str(question['stem']), color: palette.ink, size: 18, weight: w700, lineHeight: 26),
+          child: QuestionStem(str(question['stem'])),
         ),
         for (final option in asList(question['options']))
           Builder(builder: (context) {
@@ -1021,6 +1023,7 @@ class _QuizScreenState extends State<QuizScreen> with SafeState {
             return Choice(
               letter: key,
               text: str(option['text']),
+              matches: optionMatches(str(question['stem']), str(option['text'])),
               state: state,
               disabled: feedback != null,
               onPress: () => answer(question, key),
@@ -1190,7 +1193,7 @@ class _PracticeResultScreenState extends State<PracticeResultScreen> with SafeSt
                   Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
                     Icon(right ? Icons.check_circle : Icons.cancel, size: 20, color: right ? palette.good : palette.danger),
                     gap(8),
-                    Expanded(child: tx('${at + 1}. ${str(question['stem'])}', color: palette.ink, weight: w700, lineHeight: 20)),
+                    Expanded(child: tx('${at + 1}. ${stemAsLines(str(question['stem']))}', color: palette.ink, weight: w700, lineHeight: 20)),
                   ]),
                   if (!right)
                     Padding(
@@ -1264,7 +1267,7 @@ class _BookmarksScreenState extends State<BookmarksScreen> with SafeState {
       for (final question in items ?? const [])
         AppCard(
           child: Column(crossAxisAlignment: CrossAxisAlignment.stretch, children: [
-            tx(str(question['stem']), color: palette.ink, weight: w700),
+            tx(stemAsLines(str(question['stem'])), color: palette.ink, weight: w700),
             AppButton(
               label: context.t('Remove'),
               tone: Tone.ghost,
@@ -1666,12 +1669,13 @@ class _MockRunScreenState extends State<MockRunScreen> with SafeState {
         tx('Question ${index + 1} of ${questions.length}', color: palette.muted, weight: w700),
         Padding(
           padding: const EdgeInsets.symmetric(vertical: 10),
-          child: tx(str(question['stem']), color: palette.ink, size: 18, weight: w700, lineHeight: 26),
+          child: QuestionStem(str(question['stem'])),
         ),
         for (final option in asList(question['options']))
           Choice(
             letter: str(option['key']),
             text: str(option['text']),
+            matches: optionMatches(str(question['stem']), str(option['text'])),
             state: current.selectedKey == str(option['key']) ? ChoiceState.selected : ChoiceState.idle,
             onPress: () => _setAnswer(str(question['id']), (selectedKey: str(option['key']), markedForReview: current.markedForReview)),
           ),
@@ -1745,7 +1749,7 @@ class _MockResultScreenState extends State<MockResultScreen> with SafeState {
             final selected = str(question['selectedKey']);
             return AppCard(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                tx('${i + 1}. ${str(question['stem'])}', color: palette.ink, weight: w700),
+                tx('${i + 1}. ${stemAsLines(str(question['stem']))}', color: palette.ink, weight: w700),
                 gap(6),
                 tx(correct ? 'Correct' : 'Your answer ${selected.isEmpty ? 'blank' : selected} · answer ${str(question['correctKey'])}',
                     color: correct ? palette.good : palette.danger),

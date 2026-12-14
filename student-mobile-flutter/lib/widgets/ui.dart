@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import 'glass.dart';
+import 'question_text.dart' show MatchNumber, MatchRow;
 
 export 'glass.dart';
 
@@ -1864,12 +1865,16 @@ class Choice extends StatelessWidget {
     required this.state,
     required this.onPress,
     this.disabled = false,
+    this.matches,
   });
   final String letter;
   final String text;
   final ChoiceState state;
   final VoidCallback onPress;
   final bool disabled;
+
+  /// Match-the-following option: the value for each stem item, shown one per row with the item's label.
+  final List<MatchRow>? matches;
 
   @override
   Widget build(BuildContext context) {
@@ -1935,7 +1940,25 @@ class Choice extends StatelessWidget {
               ),
               gap(12),
               Expanded(
-                child: tx(text, color: palette.ink, lineHeight: 21, size: 14.5),
+                child: matches == null
+                    ? tx(text, color: palette.ink, lineHeight: 21, size: 14.5)
+                    : Column(
+                        crossAxisAlignment: CrossAxisAlignment.stretch,
+                        children: [
+                          for (var i = 0; i < matches!.length; i++)
+                            Padding(
+                              padding: EdgeInsets.only(top: i == 0 ? 0 : 6),
+                              child: Row(
+                                crossAxisAlignment: CrossAxisAlignment.start,
+                                children: [
+                                  MatchNumber.letter(matches![i].label),
+                                  gap(8),
+                                  Expanded(child: tx(matches![i].value, color: palette.ink, lineHeight: 21, size: 14.5)),
+                                ],
+                              ),
+                            ),
+                        ],
+                      ),
               ),
             ],
           ),
