@@ -9,6 +9,7 @@ import { config } from "./config.js";
 import { completeChatGptSignIn } from "./chatgpt-auth.js";
 import { HttpError, nid } from "./http.js";
 import { openApiSpec } from "./openapi.js";
+import { publicPagesRouter } from "./routes/public-pages.js";
 import { authRouter } from "./routes/auth.js";
 import { appReleaseRouter, releaseAdminRouter } from "./routes/release.js";
 import { studentRouter } from "./routes/student.js";
@@ -83,7 +84,11 @@ export function createApp() {
   app.use("/api/v1/admin/storage", storageAdminRouter);
   app.use("/api/v1/admin/pyq", pyqAdminRouter);
   app.use("/api/v1/files", filesRouter);
-  app.use("/api/v1/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 40, standardHeaders: true, legacyHeaders: false }));
+  // Per network: students on one mobile network or college Wi-Fi share an IP, so this is generous;
+  // login has its own per-email limit.
+  app.use("/api/v1/auth", rateLimit({ windowMs: 15 * 60 * 1000, limit: 300, standardHeaders: true, legacyHeaders: false }));
+  // Privacy policy and web account deletion (Google Play).
+  app.use(publicPagesRouter);
   app.use("/api/docs", swaggerUi.serve, swaggerUi.setup(openApiSpec));
   app.get("/api/v1/openapi.json", (_req, res) => res.json(openApiSpec));
   // `commit` (set by Render on each deploy) and `startedAt` show which code is live.

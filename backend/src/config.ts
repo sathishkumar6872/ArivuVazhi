@@ -89,6 +89,19 @@ export const config = {
   adminPassword,
   studentEmail,
   studentPassword,
+  /**
+   * Outgoing email (password reset codes). Gmail: SMTP_HOST=smtp.gmail.com, SMTP_PORT=465,
+   * SMTP_USER=the Gmail address, SMTP_PASS=a Google app password. Empty host: email is off.
+   */
+  mail: {
+    host: process.env.SMTP_HOST || "",
+    port: Number(process.env.SMTP_PORT || 465),
+    user: process.env.SMTP_USER || "",
+    pass: process.env.SMTP_PASS || "",
+    from: process.env.MAIL_FROM || process.env.SMTP_USER || "",
+  },
+  /** "on": ping our own /health every 10 minutes so Render's free plan does not sleep. */
+  keepAwake: process.env.KEEP_AWAKE === "on",
   /** Shared secret for POST /api/v1/internal/jobs/daily-mocks (external cron). Empty disables the route. */
   cronSecret: process.env.CRON_SECRET || "",
   allowDemoSeed: process.env.ALLOW_DEMO_SEED === "true",

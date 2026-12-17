@@ -1,5 +1,6 @@
 import { Router } from "express";
 import argon2 from "argon2";
+import rateLimit from "express-rate-limit";
 import jwt from "jsonwebtoken";
 import { z } from "zod";
 import { config } from "../config.js";
@@ -7,6 +8,7 @@ import { AppConfig, Exam, RefreshToken, User } from "../models.js";
 import { audit, publicUser, signAccess, signRefresh } from "../auth.js";
 import { dayKey, HttpError, nid, sha256, wrap } from "../http.js";
 import { assertInstallationAllowed, sessionInstallation } from "../release.js";
+import { requestPasswordReset, resetPassword } from "../password-reset.js";
 
 export const authRouter = Router();
 
@@ -74,8 +76,20 @@ authRouter.post(
   }),
 );
 
+/** Wrong-password guessing on one account (the /auth IP limit is shared by whole networks). */
+const loginLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 20,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  skipSuccessfulRequests: true,
+  keyGenerator: (req) => `login|${String(req.body?.email || "").trim().toLowerCase()}`,
+  message: { error: { code: "RATE_LIMITED", message: "Too many wrong tries for this account. Please wait 15 minutes, or use Forgot password." } },
+});
+
 authRouter.post(
   "/login",
+  loginLimit,
   wrap(async (req, res) => {
     const body = loginSchema.parse(req.body);
     const user = await User.findOne({ email: body.email.toLowerCase() }).select("+passwordHash");
@@ -93,6 +107,38 @@ authRouter.post(
     const tokens = await issueSession(user, installationId);
     const fresh = await User.findOne({ id: user.id }).lean();
     res.json({ data: { user: publicUser(fresh as never), ...tokens } });
+  }),
+);
+
+/** Per email and network: many students may share one mobile-network IP. */
+const resetLimit = rateLimit({
+  windowMs: 15 * 60 * 1000,
+  limit: 8,
+  standardHeaders: "draft-7",
+  legacyHeaders: false,
+  keyGenerator: (req) => `${req.ip}|${String(req.body?.email || "").trim().toLowerCase()}`,
+  message: { error: { code: "RATE_LIMITED", message: "Too many tries. Please wait 15 minutes and try again." } },
+});
+
+authRouter.post(
+  "/password/forgot",
+  resetLimit,
+  wrap(async (req, res) => {
+    const body = z.object({ email: z.string().trim().email() }).parse(req.body);
+    await requestPasswordReset(body.email);
+    res.json({ data: { sent: true } });
+  }),
+);
+
+authRouter.post(
+  "/password/reset",
+  resetLimit,
+  wrap(async (req, res) => {
+    const body = z
+      .object({ email: z.string().trim().email(), code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit code."), newPassword: z.string().max(128) })
+      .parse(req.body);
+    await resetPassword(body.email, body.code, body.newPassword);
+    res.json({ data: { reset: true } });
   }),
 );
 

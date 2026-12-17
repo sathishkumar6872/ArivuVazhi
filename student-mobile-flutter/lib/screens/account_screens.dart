@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/services.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../core/api.dart';
 import '../core/app_state.dart';
@@ -1413,17 +1414,30 @@ class _SettingsScreenState extends State<SettingsScreen> with SafeState {
         ]),
       ),
       AppCard(
-        child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          tx('Privacy and data', color: palette.ink, weight: w800),
-          gap(4),
-          tx("Practice, mocks and tutor memory stay on your account. Other students' scores are not shown.", color: palette.muted),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 4),
+        child: Column(children: [
+          Padding(
+            padding: const EdgeInsets.only(top: 12, bottom: 2),
+            child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              tx('Privacy and data', color: palette.ink, weight: w800),
+              gap(4),
+              tx("Practice, mocks and tutor memory stay on your account. Other students' scores are not shown.", color: palette.muted),
+            ]),
+          ),
+          _SettingsLink(
+            icon: Icons.privacy_tip_outlined,
+            title: 'Privacy policy',
+            subtitle: 'What we collect and how it is used',
+            divider: true,
+            onTap: () => unawaited(launchUrl(Uri.parse('$siteBase/privacy'), mode: LaunchMode.externalApplication).catchError((_) => false)),
+          ),
         ]),
       ),
       AppCard(
         child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
           tx('About ArivuVazhi', color: palette.ink, weight: w800),
           gap(4),
-          tx('Government exam preparation. Release 1 is free. Email password reset is not connected.', color: palette.muted),
+          tx('Government exam preparation. Release 1 is free.', color: palette.muted),
         ]),
       ),
       Padding(

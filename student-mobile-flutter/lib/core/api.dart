@@ -14,6 +14,9 @@ const String apiBase = String.fromEnvironment(
   defaultValue: 'https://arivu-backend-wzjh.onrender.com/api/v1',
 );
 
+/// The server's public pages (privacy policy, account deletion) live at the site root.
+final String siteBase = apiBase.replaceFirst(RegExp(r'/api/v1/?$'), '');
+
 const _accessKey = 'av_m_access';
 const _refreshKey = 'av_m_refresh';
 const _offlineQueueKey = 'av_m_offline_queue';

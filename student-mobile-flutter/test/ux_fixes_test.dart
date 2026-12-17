@@ -257,6 +257,45 @@ void main() {
       await tester.pump();
       expect(find.text('Enter your password to confirm.'), findsOneWidget);
     });
+
+    testWidgets('Settings links to the privacy policy', (tester) async {
+      final user = Student.fromJson({'id': 'u1', 'email': 'a@example.com', 'firstName': 'Anitha', 'preferences': {}});
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(AppScope(
+        state: AppState(),
+        child: MaterialApp(
+          home: Scaffold(body: SettingsScreen(user: user, onUser: (_) {}, back: () {}, go: (_) {}, onSignedOut: () async {})),
+        ),
+      ));
+      await tester.pump();
+      await tester.scrollUntilVisible(find.text('Privacy policy'), 200, scrollable: find.byType(Scrollable).first);
+      expect(find.text('Privacy policy'), findsOneWidget);
+      expect(find.textContaining('reset is not connected'), findsNothing);
+      expect(siteBase.endsWith('/api/v1'), isFalse);
+    });
+
+    testWidgets('Forgot password asks for the email, then a code and a new password', (tester) async {
+      tester.view.physicalSize = const Size(360, 780);
+      tester.view.devicePixelRatio = 1;
+      addTearDown(tester.view.reset);
+      await tester.pumpWidget(AppScope(
+        state: AppState(),
+        child: MaterialApp(home: Scaffold(body: AuthFlow(onDone: (_) {}, notice: 'Please sign in again.'))),
+      ));
+      await tester.pump();
+      await tester.tap(find.text('Forgot password?'));
+      await tester.pumpAndSettle();
+      expect(find.text('Reset password'), findsOneWidget);
+      expect(find.text('Send code'), findsOneWidget);
+      expect(find.textContaining('not connected'), findsNothing);
+      // No email yet: it explains instead of calling the server.
+      await tester.tap(find.text('Send code'));
+      await tester.pump();
+      expect(find.text('Enter the email you registered with.'), findsOneWidget);
+      expect(tester.takeException(), isNull);
+    });
   });
 
   group('Edit profile', () {

@@ -170,6 +170,10 @@ class _AuthFlowState extends State<AuthFlow> with SafeState {
   Student? pending;
   Timer? _timer;
 
+  /// Forgot password: the emailed code and the new password; [info] is a success note.
+  String resetCode = '', newPassword = '', newPasswordRepeat = '', info = '';
+  bool codeSent = false, busy = false;
+
   @override
   void initState() {
     super.initState();
@@ -196,8 +200,60 @@ class _AuthFlowState extends State<AuthFlow> with SafeState {
     setState(() {
       mode = next;
       error = '';
+      info = '';
+      if (next == _AuthMode.forgot) {
+        codeSent = false;
+        resetCode = newPassword = newPasswordRepeat = '';
+      }
     });
     _startTimer();
+  }
+
+  /// Asks the server to email a 6-digit reset code. The answer is the same for unknown emails.
+  Future<void> _sendResetCode() async {
+    if (busy) return;
+    final address = email.trim();
+    if (!address.contains('@')) return setState(() => error = 'Enter the email you registered with.');
+    setState(() {
+      error = '';
+      busy = true;
+    });
+    try {
+      await api('/auth/password/forgot', method: 'POST', body: {'email': address});
+      safe(() {
+        codeSent = true;
+        info = 'If $address has an ArivuVazhi account, a 6-digit code is on its way. Check your inbox and spam folder.';
+      });
+    } catch (err) {
+      safe(() => error = errorText(err, 'Could not send the code'));
+    } finally {
+      safe(() => busy = false);
+    }
+  }
+
+  Future<void> _resetPassword() async {
+    if (busy) return;
+    if (!RegExp(r'^\d{6}$').hasMatch(resetCode.trim())) return setState(() => error = 'Enter the 6-digit code from the email.');
+    final problem = newPasswordProblem('', newPassword, newPasswordRepeat);
+    if (problem != null) return setState(() => error = problem);
+    setState(() {
+      error = '';
+      busy = true;
+    });
+    try {
+      await api('/auth/password/reset', method: 'POST', body: {'email': email.trim(), 'code': resetCode.trim(), 'newPassword': newPassword});
+      safe(() {
+        password = '';
+        busy = false;
+      });
+      _setMode(_AuthMode.login);
+      safe(() => info = 'Password changed. Sign in with your new password.');
+    } catch (err) {
+      safe(() {
+        error = errorText(err, 'Could not change the password');
+        busy = false;
+      });
+    }
   }
 
   @override
@@ -316,17 +372,61 @@ class _AuthFlowState extends State<AuthFlow> with SafeState {
 
     if (mode == _AuthMode.forgot) {
       return AppScreen(children: [
-        const Wordmark(centered: true),
+        const Padding(padding: EdgeInsets.only(top: 12, bottom: 20), child: Wordmark(centered: true)),
+        tx('Reset password', size: 26, weight: w800, color: palette.ink, align: TextAlign.center),
         Padding(
-          padding: const EdgeInsets.symmetric(vertical: 16),
-          child: tx('Reset password', size: 26, weight: w800, color: palette.ink, align: TextAlign.center),
+          padding: const EdgeInsets.only(top: 6, bottom: 18),
+          child: tx(
+            codeSent
+                ? 'Enter the code from the email and choose a new password.'
+                : 'Enter your account email. We will send you a 6-digit code to set a new password.',
+            color: palette.muted,
+            align: TextAlign.center,
+          ),
         ),
-        const AppBanner(
-          tone: BannerTone.info,
-          message:
-              'Password reset email is not connected in this release. Sign in with the password you created, or register a new student account.',
+        if (error.isNotEmpty)
+          AppBanner(message: error)
+        else if (info.isNotEmpty)
+          AppBanner(tone: BannerTone.success, message: info),
+        Field(
+          label: 'Email',
+          value: email,
+          onChanged: (v) => setState(() => email = v),
+          keyboard: FieldKeyboard.email,
+          icon: Icons.mail_outline,
         ),
-        AppButton(label: 'Back to login', onPress: () => _setMode(_AuthMode.login)),
+        if (!codeSent)
+          AppButton(label: 'Send code', icon: Icons.send_outlined, loading: busy, onPress: _sendResetCode)
+        else ...[
+          Field(
+            label: '6-digit code',
+            value: resetCode,
+            onChanged: (v) => setState(() => resetCode = v),
+            keyboard: FieldKeyboard.number,
+            icon: Icons.pin_outlined,
+          ),
+          Field(
+            label: 'New password',
+            value: newPassword,
+            onChanged: (v) => setState(() => newPassword = v),
+            secure: true,
+            passwordToggle: true,
+            icon: Icons.lock_outline,
+          ),
+          Field(
+            label: 'Repeat new password',
+            value: newPasswordRepeat,
+            onChanged: (v) => setState(() => newPasswordRepeat = v),
+            secure: true,
+            passwordToggle: true,
+            icon: Icons.lock_outline,
+          ),
+          AppButton(label: 'Set new password', icon: Icons.check, loading: busy, onPress: _resetPassword),
+          gap(8),
+          AppButton(label: 'Send a new code', tone: Tone.ghost, onPress: _sendResetCode),
+        ],
+        gap(8),
+        AppButton(label: 'Back to login', tone: Tone.ghost, onPress: () => _setMode(_AuthMode.login)),
       ]);
     }
 
@@ -354,7 +454,8 @@ class _AuthFlowState extends State<AuthFlow> with SafeState {
           padding: const EdgeInsets.only(top: 6, bottom: 18),
           child: tx('Welcome back. Continue your preparation.', color: palette.muted, align: TextAlign.center),
         ),
-        if (error.isEmpty && widget.notice.isNotEmpty) AppBanner(tone: BannerTone.info, message: widget.notice),
+        if (error.isEmpty && info.isNotEmpty) AppBanner(tone: BannerTone.success, message: info),
+        if (error.isEmpty && info.isEmpty && widget.notice.isNotEmpty) AppBanner(tone: BannerTone.info, message: widget.notice),
         if (error.isNotEmpty) AppBanner(message: error),
         Field(
           label: 'Email',

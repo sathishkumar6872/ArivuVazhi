@@ -28,3 +28,13 @@ void backfillMockQuestionSources()
 app.listen(config.port, "0.0.0.0", () => {
   console.log(`ArivuVazhi API listening on port ${config.port}`);
 });
+
+// Render's free plan sleeps after 15 minutes without outside requests; the first request after
+// that waits ~50 s. A ping to our own public URL comes back in through Render, so it stays awake.
+if (config.keepAwake && config.publicApiUrl.startsWith("https://")) {
+  const url = `${config.publicApiUrl}/api/v1/health`;
+  setInterval(() => {
+    fetch(url, { signal: AbortSignal.timeout(20_000) }).catch((error) => console.warn(`Keep-awake ping failed: ${error?.message || error}`));
+  }, 10 * 60 * 1000).unref();
+  console.log("Keep-awake ping every 10 minutes is on.");
+}

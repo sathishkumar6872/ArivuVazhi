@@ -55,6 +55,23 @@ export const User = mongoose.model(
   ),
 );
 
+/** A one-time password reset code sent by email (hash only; removed 1 day after it expires). */
+export const PasswordReset = mongoose.model(
+  "PasswordReset",
+  new Schema(
+    {
+      id: { type: String, required: true, unique: true },
+      userId: { type: String, required: true, index: true },
+      codeHash: { type: String, required: true },
+      expiresAt: { type: Date, required: true },
+      attempts: { type: Number, default: 0 },
+      usedAt: { type: Date, default: null },
+    },
+    { timestamps: true },
+  ),
+);
+PasswordReset.schema.index({ expiresAt: 1 }, { expireAfterSeconds: 24 * 60 * 60 });
+
 /** A student's small profile photo (resized in the app), kept apart so User reads stay light. */
 export const ProfilePhoto = mongoose.model(
   "ProfilePhoto",
