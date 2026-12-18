@@ -288,7 +288,8 @@ export async function completeChatGptSignIn(query: Record<string, unknown>): Pro
           : "Signed in, but ChatGPT plan usage was not allowed. Continue with ChatGPT again and allow ArivuVazhi to use your plan.",
         chatgptConnectedAt: now,
         chatgptLastCheckedAt: now,
-        ...(planEnabled ? { aiProvider: "chatgpt", chatgptEnabled: true } : {}),
+        // A fresh sign-in fixes the tutor, so drop its old "answering from saved notes" reason.
+        ...(planEnabled ? { aiProvider: "chatgpt", chatgptEnabled: true, tutorLastError: "" } : {}),
       },
     },
   );
@@ -1019,6 +1020,7 @@ export async function testChatGptConnection() {
             chatgptLastError: "",
             chatgptLastCheckedAt: new Date(),
             aiProvider: "chatgpt",
+            tutorLastError: "",
           },
         },
       );
