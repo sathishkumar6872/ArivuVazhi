@@ -1649,8 +1649,9 @@ class Bone extends StatelessWidget {
         ),
       ),
     );
-    if (width != null)
+    if (width != null) {
       return Align(alignment: Alignment.centerLeft, child: box);
+    }
     return Align(
       alignment: Alignment.centerLeft,
       child: FractionallySizedBox(widthFactor: widthFactor ?? 1, child: box),
@@ -2011,8 +2012,9 @@ Future<void> showConfirm(
                   tone: danger ? Tone.danger : Tone.primary,
                   onPress: () async {
                     await onConfirm();
-                    if (dialogContext.mounted)
+                    if (dialogContext.mounted) {
                       Navigator.of(dialogContext).pop();
+                    }
                   },
                 ),
                 if (cancel != null)

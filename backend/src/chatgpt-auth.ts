@@ -992,7 +992,14 @@ async function probeChatGptModel(token: string, model: string) {
 
 export async function testChatGptConnection() {
   const token = await getChatGptAccessToken();
-  const refreshed = await refreshChatGptPlanModels();
+  // OpenAI's model list can refuse a plan token that still works for replies ("token expired").
+  // Then probe the models saved earlier instead of failing the whole check.
+  const refreshed = await refreshChatGptPlanModels().catch(async (error) => {
+    console.warn(`ChatGPT model list failed, using saved models: ${error instanceof Error ? error.message : "unknown"}`);
+    const doc = await getDoc();
+    const models = doc?.chatgptEnabledModels?.length ? doc.chatgptEnabledModels : doc?.chatgptModels || [];
+    return { models, preferred: doc?.openaiModel || models[0] || "" };
+  });
   const candidates = [
     refreshed.preferred,
     ...PREFERRED_MODELS.filter((id) => refreshed.models.includes(id)),

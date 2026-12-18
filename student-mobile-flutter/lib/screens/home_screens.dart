@@ -788,10 +788,11 @@ class _PlannerScreenState extends State<PlannerScreen> with SafeState {
         AppButton(
           label: 'Add 30 min task',
           onPress: () async {
-            if (title.trim().length < 2)
+            if (title.trim().length < 2) {
               return setState(
                 () => error = 'Task title needs at least 2 characters.',
               );
+            }
             try {
               await api(
                 '/planner',
@@ -822,10 +823,11 @@ class _PlannerScreenState extends State<PlannerScreen> with SafeState {
                     ? str(open['title'])
                     : 'Open your study plan and complete one task.',
               );
-              if (!ok)
+              if (!ok) {
                 return safe(
                   () => error = 'Notification permission was not granted.',
                 );
+              }
               safe(
                 () => reminder =
                     'Study reminder scheduled for one hour from now.',

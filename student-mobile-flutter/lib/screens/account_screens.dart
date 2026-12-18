@@ -8,7 +8,6 @@ import 'package:url_launcher/url_launcher.dart';
 import '../core/api.dart';
 import '../core/app_state.dart';
 import '../core/nav.dart';
-import '../widgets/glass.dart';
 import '../widgets/ui.dart';
 
 class ProfileScreen extends StatefulWidget {
