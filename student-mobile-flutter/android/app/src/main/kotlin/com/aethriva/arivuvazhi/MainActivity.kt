@@ -1,4 +1,4 @@
-package `in`.arivuvazhi.student
+package com.aethriva.arivuvazhi
 
 import io.flutter.embedding.android.FlutterActivity
 
