@@ -1,0 +1,13 @@
+<en-US>
+Welcome to the first testing release of ArivuVazhi!
+
+- Government exam preparation in Tamil and English
+- Topic-wise practice questions with explanations
+- Daily mock tests with results
+- Daily current affairs
+- AI Tutor to clear your doubts
+- Progress analytics to track your growth
+- Forgot password by email code
+
+Please try the app and share your feedback. Thank you for helping us improve!
+</en-US>
