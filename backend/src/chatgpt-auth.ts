@@ -927,8 +927,12 @@ async function callChatGptResponses(token: string, input: ChatGptRequest): Promi
       return;
     }
     if (type === "response.failed" || type === "error") {
-      const error = (event.error || event) as { message?: string; code?: string };
-      failed = error.message || error.code || "ChatGPT stream failed";
+      // "error" carries the reason; the "response.failed" that follows keeps it under response.error.
+      const error = (event.error || (event.response as { error?: unknown } | undefined)?.error || event) as {
+        message?: string;
+        code?: string;
+      };
+      failed = failed || error.message || error.code || "ChatGPT stream failed";
       return;
     }
     if (type === "response.completed" || type === "response.incomplete") {

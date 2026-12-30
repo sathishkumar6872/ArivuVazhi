@@ -151,7 +151,8 @@ async function generateOnce(input: {
     } catch (error) {
       const message = error instanceof Error ? error.message : "";
       // Some models only work in thinking mode or do not know the field: remember and retry plainly.
-      if (!(error instanceof GeminiTimeoutError) && /thinking|budget/i.test(message)) {
+      // Newer models can answer a thinkingBudget they do not support with a bare "invalid argument".
+      if (!(error instanceof GeminiTimeoutError) && /thinking|budget|invalid argument/i.test(message)) {
         thinkingConfigRejected.add(input.model);
       } else {
         throw error;
