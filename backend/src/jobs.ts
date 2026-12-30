@@ -1,7 +1,8 @@
 import { hostname } from "node:os";
 import { HttpError, dayKey, nid } from "./http.js";
 import { nextIstRun, stemKey } from "./governance.js";
-import { Bookmark, DailyMockSet, Exam, JobLock, JobRun, MockAttempt, MockTest, PracticeSession, Question, QuestionReport, QuestionSeen, User } from "./models.js";
+import { isTamilLanguageSubject, withWesternDigits } from "./digits.js";
+import { Bookmark, DailyMockSet, Exam, JobLock, JobRun, MockAttempt, MockTest, PracticeSession, Question, QuestionReport, QuestionSeen, Subject, User } from "./models.js";
 import { ensureDailyMock, generateDailyMockSet } from "./daily-mock.js";
 import { autoReviewQuestions, topUpPracticeBank } from "./question-ai.js";
 import { runScheduledDiscovery } from "./pyq/discovery.js";
@@ -226,6 +227,43 @@ export async function backfillStemKeys() {
     rows.map((row) => ({ updateOne: { filter: { id: row.id }, update: { $set: { stemKey: stemKey(row.stem) } } } })),
   );
   return rows.length;
+}
+
+/**
+ * One-off: AI questions written with Tamil digits (௨௫%) get 0-9 digits, except in the Tamil
+ * language papers, which may use or ask about Tamil digits. Safe to run on every start.
+ */
+export async function backfillWesternDigits() {
+  const tamilDigit = "[\u0BE6-\u0BEF]";
+  const rows = await Question.find({
+    $or: [{ stem: { $regex: tamilDigit } }, { "options.text": { $regex: tamilDigit } }, { explanation: { $regex: tamilDigit } }],
+  })
+    .select("id subjectId stem options explanation")
+    .limit(5000)
+    .lean();
+  if (!rows.length) return 0;
+  const subjects = await Subject.find({ id: { $in: [...new Set(rows.map((row) => row.subjectId))] } })
+    .select("id name nameEn nameTa")
+    .lean();
+  const tamilPapers = new Set(subjects.filter(isTamilLanguageSubject).map((subject) => subject.id));
+  const updates = rows
+    .filter((row) => !tamilPapers.has(row.subjectId))
+    .map((row) => {
+      const fixed = withWesternDigits({
+        stem: row.stem,
+        options: row.options.map((option) => ({ key: option.key, text: option.text })),
+        explanation: row.explanation || "",
+      });
+      return {
+        updateOne: {
+          filter: { id: row.id },
+          // Plain option objects; the typed $set expects a Mongoose DocumentArray.
+          update: { $set: { stem: fixed.stem, options: fixed.options as never, explanation: fixed.explanation, stemKey: stemKey(fixed.stem) } },
+        },
+      };
+    });
+  if (updates.length) await Question.bulkWrite(updates);
+  return updates.length;
 }
 
 /**

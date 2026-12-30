@@ -6,6 +6,7 @@ import { nextIstRun } from "./governance.js";
 import { dayKey, nid } from "./http.js";
 import { AiUsage, CurrentAffair, CurrentAffairReport, Exam, JobRun, Question, Subject, Topic } from "./models.js";
 import { stemKey } from "./governance.js";
+import { withWesternDigits } from "./digits.js";
 import { autoReviewQuestions } from "./question-ai.js";
 import { getOpenAiSettings } from "./openai-settings.js";
 
@@ -334,7 +335,7 @@ async function write(item: Candidate): Promise<{ en: Written; ta: Written } | nu
 ${item.facts.map((fact) => `- ${fact}`).join("\n")}
 Title idea: ${item.title}
 
-Write the same content twice: "en" in clear simple English and "ta" in Tamil script (தமிழ்).
+Write the same content twice: "en" in clear simple English and "ta" in Tamil script (தமிழ்). Write numbers with digits 0-9 in both (never Tamil digits like ௧ ௨ ௩).
 Each has: title (one line), points (3 short exam-focused points), quiz (one MCQ testing one of the facts: stem, options A-D, correctKey, one-line explanation).
 The quiz is shown on its own, so its stem must name the scheme, body, place, person or event (never "the approved works" or "இந்த திட்டம்").
 JSON shape: {"en":{"title":"","points":[""],"quiz":{"stem":"","options":[{"key":"A","text":""},{"key":"B","text":""},{"key":"C","text":""},{"key":"D","text":""}],"correctKey":"A","explanation":""}},"ta":{...same...}}`;
@@ -745,7 +746,7 @@ function readMcq(value: unknown): Mcq | null {
   const mcq = { stem: str(row.stem, 500), options, correctKey, explanation: str(row.explanation, 600) };
   const ok = mcq.stem.length >= 8 && mcq.explanation.length >= 8 && options.length === 4 &&
     options.every((option, i) => option.key === "ABCD"[i]) && "ABCD".includes(correctKey) && correctKey;
-  return ok ? mcq : null;
+  return ok ? withWesternDigits(mcq) : null;
 }
 
 const LEVELS = ["easy", "medium", "hard"] as const;
@@ -763,7 +764,7 @@ ${item.facts.map((fact) => `- ${fact}`).join("\n")}
 Topic: ${item.en?.title || ""}
 
 Write three MCQs: "easy" (direct recall), "medium" (needs one detail), "hard" (needs combining two facts or a precise figure).
-Give each in English ("en") and in Tamil script ("ta"); the Tamil one is the same question, translated.
+Give each in English ("en") and in Tamil script ("ta"); the Tamil one is the same question, translated. Use digits 0-9 for numbers (never Tamil digits).
 JSON shape: {"easy":{"en":{"stem":"","options":[{"key":"A","text":""},{"key":"B","text":""},{"key":"C","text":""},{"key":"D","text":""}],"correctKey":"A","explanation":""},"ta":{...}},"medium":{...},"hard":{...}}`;
   const parsed = extractJson(await chatgpt(system, user, false)) as Record<string, Record<string, unknown>>;
   const out: Array<{ level: (typeof LEVELS)[number]; language: "en" | "ta"; mcq: Mcq }> = [];

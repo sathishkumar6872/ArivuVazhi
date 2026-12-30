@@ -9,6 +9,7 @@ import { AiUsage, AppConfig, Exam, PracticeSession, Question, QuestionSeen, Subj
 import { stemKey } from "./governance.js";
 import { getOpenAiSettings } from "./openai-settings.js";
 import { batchSizes, knownLevel, planBankTopUp, type BankSlot } from "./practice-speed.js";
+import { isTamilLanguageSubject, withWesternDigits } from "./digits.js";
 
 const AI_TIMEOUT_MS = 55_000;
 /** Live practice (a student is waiting) writes questions in parallel batches of this size. */
@@ -185,7 +186,9 @@ async function writeMcqs(
   const levelLine = DIFFICULTY_RUBRIC[input.difficulty];
   const languageLine =
     input.language === "ta"
-      ? "Write every stem, option, and explanation in Tamil script (தமிழ்)."
+      ? `Write every stem, option, and explanation in Tamil script (தமிழ்).${
+          isTamilLanguageSubject({ name: input.subjectName }) ? "" : " Write numbers with digits 0-9 (never Tamil digits like ௧ ௨ ௩)."
+        }`
       : "Write every stem, option, and explanation in clear English.";
   const system = `You are ArivuVazhi, a government-exam question writer for Tamil Nadu / Indian competitive exams.
 Return ONLY valid JSON. No markdown outside JSON.
@@ -436,7 +439,9 @@ export async function generateForStudent(input: {
     .lean();
   const taken = new Set([...clashes.map((row) => row.stemKey), ...input.avoidStems.map(stemKey)]);
   const docs: BankQuestion[] = [];
-  for (const { item, key } of keyed) {
+  const keepTamilDigits = isTamilLanguageSubject(input.subject);
+  for (const { item: written, key } of keyed) {
+    const item = keepTamilDigits ? written : withWesternDigits(written);
     if (!key || taken.has(key)) continue;
     taken.add(key);
     docs.push({

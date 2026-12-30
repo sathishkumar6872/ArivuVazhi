@@ -2,7 +2,7 @@
 import { config } from "./config.js";
 import { connectDb } from "./db.js";
 import { createApp } from "./app.js";
-import { backfillMockQuestionSources, backfillSeen, backfillStemKeys, startDailyMockScheduler } from "./jobs.js";
+import { backfillMockQuestionSources, backfillSeen, backfillStemKeys, backfillWesternDigits, startDailyMockScheduler } from "./jobs.js";
 import { failStaleJobs } from "./pyq/discovery.js";
 import { startCurrentAffairsScheduler } from "./current-affairs.js";
 
@@ -14,6 +14,9 @@ startCurrentAffairsScheduler();
 void backfillStemKeys()
   .then((count) => count && console.log(`Backfilled stemKey on ${count} questions.`))
   .catch((error) => console.warn(`stemKey backfill failed: ${error?.message || error}`));
+void backfillWesternDigits()
+  .then((count) => count && console.log(`Changed Tamil digits to 0-9 in ${count} questions.`))
+  .catch((error) => console.warn(`Digit backfill failed: ${error?.message || error}`));
 // Discovery jobs cannot survive a restart: close any left "running".
 void failStaleJobs(true)
   .then((count) => count && console.log(`Marked ${count} interrupted PYQ discovery job(s) as failed.`))
